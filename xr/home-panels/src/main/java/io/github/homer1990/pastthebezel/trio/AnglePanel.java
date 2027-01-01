@@ -80,7 +80,7 @@ final class AnglePanel extends LinearLayout {
 
         LinearLayout actions = row(52);
         actions.addView(button("−30°", v -> preset(-30)), cell(0));
-        actions.addView(button("Level", v -> pad.reset(Orientation.LEVEL)), cell(1));
+        actions.addView(button("Reset", v -> pad.reset(Orientation.LEVEL)), cell(1));
         actions.addView(button("+30°", v -> preset(30)), cell(2));
         actions.addView(button("Retry", v -> { pad.cancel(); render(true); }), cell(3));
 
@@ -108,8 +108,9 @@ final class AnglePanel extends LinearLayout {
     }
 
     private void preset(int degrees) {
-        // A preset isolates one axis and always uses the same center.
-        pad.reset(Orientation.LEVEL.withDegrees(selected, degrees));
+        // Isolate one axis at the current center. Only Reset returns the center to its origin.
+        Orientation now = pad.grip().applied();
+        pad.reset(Orientation.LEVEL.at(now.dx, now.dy).withDegrees(selected, degrees));
     }
 
     private void render(boolean commit) {
@@ -119,13 +120,12 @@ final class AnglePanel extends LinearLayout {
             selected = grip.axis();
             updateButtons();
         }
-        angles.setText((grip.axis() != null ? "Drag" : "Request") + "   Z " + pose.degrees(Axis.ROLL)
+        angles.setText((grip.active() ? "Drag" : "Request") + "   Z " + pose.degrees(Axis.ROLL)
                 + "°    X " + pose.degrees(Axis.PITCH) + "°    Y " + pose.degrees(Axis.YAW) + "°");
         peak.setText("Peak " + pad.peak());
         instruction.setText(grip.axis() != null ? "Release to apply " + name(selected) + " to the linked grid."
-                : grip.active() ? "Hold here and drag a handle with the other hand."
-                : pose.recentered ? "Pivot travel exceeded 50 cm. Display center reset."
-                : "Tap or hold a pivot inside. Sweep a corner to roll, drag an edge to tilt.");
+                : grip.active() ? "Center offset   X " + pose.dx + " mm    Y " + pose.dy + " mm"
+                : "Drag inside to move. Sweep a corner to roll, drag an edge to tilt.");
         if (!commit || !showing) return;
         try {
             if (display == null) display = new DisplayWindow(parent, "A", MINT, this::update);

@@ -31,7 +31,7 @@ jobs:
         with:
           gradle-version: '8.13'
           cache-disabled: true
-      - name: Test window tasks, grip interactions and pivot geometry
+      - name: Test window tasks, grip interactions and center-based transforms
         run: |
           javac --release 17 -d "$RUNNER_TEMP/trio" \
             xr/home-panels/src/main/java/io/github/homer1990/pastthebezel/trio/{PanelBoard,Grip,Orientation}.java xr/home-panels/tests/*.java
@@ -61,10 +61,17 @@ jobs:
           "$tools/aapt" dump permissions "$apk" > ../permissions.txt
           grep -F 'horizonos.permission.MANAGE_APP_VOLUMETRIC_WINDOWS' ../permissions.txt
           test "$(grep -c 'uses-permission:' ../permissions.txt)" = 1
-          unzip -t "$apk" classes.dex
-          unzip -p "$apk" classes.dex > ../classes.dex
-          grep -aq 'setRequestedPose' ../classes.dex
-          if grep -aq 'org/khronos/openxr' ../classes.dex; then exit 1; fi
+          python3 - "$apk" <<'PYTHON'
+          import re, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as apk:
+              dex = [apk.read(name) for name in apk.namelist() if re.fullmatch(r"classes[0-9]*[.]dex", name)]
+              print("DEX sizes", [len(d) for d in dex])
+              for method in (b"setRequestedPose", b"setParentWindowToken", b"getPointerId"):
+                  if not any(method in d for d in dex):
+                      sys.exit("Missing method " + method.decode())
+              if any(b"org/khronos/openxr" in d for d in dex):
+                  sys.exit("Unexpected OpenXR code")
+          PYTHON
           sha256sum "$apk" | tee "$apk.sha256"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:

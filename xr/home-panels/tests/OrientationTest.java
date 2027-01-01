@@ -67,25 +67,16 @@ public final class OrientationTest {
         LEVEL.center()[0] = 100;
         near(LEVEL.quaternion()[3], 1);
         center(LEVEL, 0.62, 0, -1.50);
-        Orientation right = LEVEL.around(ROLL, 90, 1, 0.5f);
-        center(right, 0.90, -0.28, -1.50);
-        center(right.around(ROLL, 0, 1, 0.5f), 0.62, 0, -1.50);
-        center(right.around(YAW, 55, 0.5f, 0.5f), 0.90, -0.28, -1.50);
-        center(LEVEL.around(PITCH, 60, 0.5f, 0), 0.62, 0.0875, -1.50 - 0.175 * Math.sin(Math.PI/3));
-        center(LEVEL.around(YAW, 30, 1, 0.5f), 0.90 - 0.28 * Math.cos(Math.PI/6), 0, -1.36);
-        center(LEVEL.around(ROLL, 90, 8, Float.NaN), 0.90, -0.28, -1.50);
-        Orientation reset = right.withDegrees(YAW, -40);
-        center(reset, 0.62, 0, -1.50);
-        check(reset.degrees(ROLL) == 90 && reset.degrees(YAW) == -40, "preserve other axes");
-        check(!LEVEL.around(ROLL, 180, 0.94f, 0.5f).recentered, "within limit");
-        Orientation far = LEVEL.around(ROLL, 180, 0.95f, 0.5f);
-        check(far.recentered && far.degrees(ROLL) == 180, "recenter keeps angle");
-        center(far, 0.62, 0, -1.50);
-        check(!far.around(ROLL, 90, 0.5f, 0.5f).recentered, "warning clears");
+        Orientation right = LEVEL.at(150, -80).withDegrees(ROLL, 90);
+        center(right, 0.77, -0.08, -1.50);
+        center(right.withDegrees(YAW, 55), 0.77, -0.08, -1.50);
+        center(LEVEL.at(Integer.MAX_VALUE, Integer.MIN_VALUE), 1.22, -0.85, -1.50);
+        center(LEVEL.at(Integer.MIN_VALUE, Integer.MAX_VALUE), -1.18, 0.85, -1.50);
+        check(right.withDegrees(PITCH, 60).degrees(ROLL) == 90, "preserve other axes");
         for (Orientation.Axis axis : Orientation.Axis.values()) {
             int limit = axis == ROLL ? 180 : 70;
             check(LEVEL.withDegrees(axis, Integer.MIN_VALUE).degrees(axis) == -limit, "lower limit");
-            check(LEVEL.around(axis, Integer.MAX_VALUE, 0.5f, 0.5f).degrees(axis) == limit, "upper limit");
+            check(LEVEL.withDegrees(axis, Integer.MAX_VALUE).degrees(axis) == limit, "upper limit");
         }
     }
 
@@ -93,30 +84,19 @@ public final class OrientationTest {
         examples();
         Random random = new Random(207);
         Orientation pose = LEVEL;
-        int resets = 0;
         for (int i = 0; i < 10000; ++i) {
-            float u = random.nextFloat(), v = random.nextFloat();
             Orientation.Axis axis = Orientation.Axis.values()[i % 3];
-            Orientation next = pose.around(axis, random.nextInt(361) - 180, u, v);
+            int x = random.nextInt(2401) - 1800, y = random.nextInt(1701) - 850;
+            int angle = random.nextInt(361) - 180;
+            Orientation moved = pose.at(x, y);
+            check(java.util.Arrays.equals(moved.quaternion(), pose.quaternion()), "move changed rotation");
+            Orientation next = moved.withDegrees(axis, angle);
+            center(next, 0.62 + x / 1000.0, y / 1000.0, -1.50);
+            check(java.util.Arrays.equals(next.quaternion(), pose.withDegrees(axis, angle).at(x,y).quaternion()),
+                    "order of move and rotation changed orientation");
             checkQuaternion(next);
-            double[] before = point(pose, u, v), after = point(next, u, v);
-            float[] c = next.center(), home = LEVEL.center();
-            double driftSquared = 0;
-            for (int j = 0; j < 3; j++) {
-                double requested = c[j] + before[j] - after[j] - home[j];
-                driftSquared += requested * requested;
-            }
-            if (next.recentered) {
-                ++resets;
-                check(driftSquared > 0.25 - 1e-6, "spurious reset");
-                center(next, 0.62, 0, -1.50);
-            } else {
-                check(driftSquared <= 0.25 + 1e-6, "excess drift");
-                for (int j = 0; j < 3; j++) near(after[j], before[j]);
-            }
             pose = next;
         }
-        check(resets > 0 && resets < 5000, "exercise both branches");
-        System.out.println("PASS 10000 composed orientation changes, including " + resets + " drift resets");
+        System.out.println("PASS 10000 independent center translations and composed rotations");
     }
 }

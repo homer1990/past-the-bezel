@@ -23,7 +23,7 @@ final class GesturePad extends View {
         super(context);
         this.change = change;
         setClickable(true);
-        setContentDescription("Pin a pivot inside. Drag a corner to roll, top or bottom to tilt X, a side to tilt Y.");
+        setContentDescription("Drag inside to move the display center. Drag a corner to roll, top or bottom to tilt X, a side to tilt Y.");
     }
 
     Grip grip() { return grip; }
@@ -53,7 +53,7 @@ final class GesturePad extends View {
         if (width <= 0 || height <= 0) return;
         canvas.save();
         canvas.translate(left, top);
-        art.draw(canvas, width, height, grip.pivotX(), grip.pivotY(), grip.axis(), grip.active());
+        art.draw(canvas, width, height, 0.5f, 0.5f, grip.axis(), grip.active());
         canvas.restore();
     }
 
