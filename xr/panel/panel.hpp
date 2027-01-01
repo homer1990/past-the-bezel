@@ -21,6 +21,12 @@ public:
 
 #ifdef XR_USE_PLATFORM_ANDROID
     Panel(void* vm, void* activity);
+    // The producer must stop before closeSurface() or panel destruction.
+    // The returned Android Surface belongs to the runtime.
+    bool visible() const;
+    void* openSurface();
+    void closeSurface() noexcept;
+    void presentSurface();
 #else
     Panel();
 #endif
@@ -29,6 +35,7 @@ public:
     Panel& operator=(const Panel&) = delete;
 
     enum class State { waiting, running, finished };
+    // On finished, stop all producers and destroy the panel immediately.
     State poll();
     // Call once per running frame. An empty span keeps the last image.
     // Returns true if the supplied pixels were uploaded. Retry skipped frames.

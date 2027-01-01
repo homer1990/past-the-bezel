@@ -40,12 +40,25 @@ struct Panel::Impl {
     std::vector<XrSwapchainImageVulkan2KHR> images;
     State state = State::waiting;
     bool hasImage = false;
+    bool stopping = false;
+#ifdef XR_USE_PLATFORM_ANDROID
+    bool visible = false;
+    bool surfaceSupported = false;
+    XrSwapchain surfaceSwapchain{};
+#endif
 
     void open(XrInstanceCreateInfo& info);
     void createSwapchain();
     void transfer(std::span<const std::uint8_t> rgba);
+    bool frame(std::span<const std::uint8_t> rgba, XrSwapchain target);
     ~Impl() {
         graphics.drain();
+        // The owner has stopped the codec by now. xrEndSession must not
+        // race a decoder still writing into an Android Surface.
+        if (stopping) xrEndSession(session);
+#ifdef XR_USE_PLATFORM_ANDROID
+        if (surfaceSwapchain) xrDestroySwapchain(surfaceSwapchain);
+#endif
         if (swapchain) xrDestroySwapchain(swapchain);
         if (local) xrDestroySpace(local);
         if (session) xrDestroySession(session);
@@ -54,6 +67,20 @@ struct Panel::Impl {
 };
 
 #ifdef XR_USE_PLATFORM_ANDROID
+namespace {
+bool supportsSurface() {
+    std::uint32_t count = 0;
+    if (XR_FAILED(xrEnumerateInstanceExtensionProperties(nullptr, 0, &count, nullptr)) || !count)
+        return false;
+    std::vector<XrExtensionProperties> extensions(count, XrExtensionProperties{XR_TYPE_EXTENSION_PROPERTIES});
+    if (XR_FAILED(xrEnumerateInstanceExtensionProperties(nullptr, count, &count, extensions.data())))
+        return false;
+    return std::any_of(extensions.begin(), extensions.end(), [](const auto& extension) {
+        return std::strcmp(extension.extensionName, XR_KHR_ANDROID_SURFACE_SWAPCHAIN_EXTENSION_NAME) == 0;
+    });
+}
+} // namespace
+
 Panel::Panel(void* vm, void* activity) : impl(std::make_unique<Impl>()) {
     // Android loaders need the VM before the first OpenXR instance exists.
     PFN_xrVoidFunction initialize{};
@@ -66,12 +93,52 @@ Panel::Panel(void* vm, void* activity) : impl(std::make_unique<Impl>()) {
     const XrInstanceCreateInfoAndroidKHR platform{
         XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR, nullptr, vm, activity};
     const char* extensions[] = {XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME,
-                                XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME};
+                                XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME,
+                                XR_KHR_ANDROID_SURFACE_SWAPCHAIN_EXTENSION_NAME};
+    impl->surfaceSupported = supportsSurface();
     XrInstanceCreateInfo info{XR_TYPE_INSTANCE_CREATE_INFO};
     info.next = &platform;
-    info.enabledExtensionCount = 2;
+    info.enabledExtensionCount = impl->surfaceSupported ? 3 : 2;
     info.enabledExtensionNames = extensions;
     impl->open(info);
+}
+
+bool Panel::visible() const {
+    return impl->state == State::running && impl->visible;
+}
+
+void* Panel::openSurface() {
+    if (!visible() || impl->surfaceSwapchain) throw std::logic_error("Cannot open a video surface now");
+    if (!impl->surfaceSupported) throw std::runtime_error("XR_KHR_android_surface_swapchain unavailable");
+    PFN_xrVoidFunction function{};
+    check(xrGetInstanceProcAddr(impl->instance, "xrCreateSwapchainAndroidSurfaceKHR", &function),
+          "Resolve Android Surface swapchain");
+    if (!function) throw std::runtime_error("Missing Android Surface swapchain function");
+
+    // The decoder supplies the format and images. Only xrDestroySwapchain
+    // may be called on this swapchain. Never acquire its images in Vulkan.
+    XrSwapchainCreateInfo info{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+    info.width = width;
+    info.height = height;
+    jobject surface{};
+    XrSwapchain swapchain{};
+    const auto create = reinterpret_cast<PFN_xrCreateSwapchainAndroidSurfaceKHR>(function);
+    check(create(impl->session, &info, &swapchain, &surface), "Create Android Surface swapchain");
+    impl->surfaceSwapchain = swapchain;
+    if (!surface || !swapchain) throw std::runtime_error("Runtime returned an empty Android Surface");
+    return surface;
+}
+
+void Panel::closeSurface() noexcept {
+    if (impl->surfaceSwapchain) {
+        xrDestroySwapchain(impl->surfaceSwapchain);
+        impl->surfaceSwapchain = XR_NULL_HANDLE;
+    }
+}
+
+void Panel::presentSurface() {
+    if (!visible() || !impl->surfaceSwapchain) throw std::logic_error("No visible video surface");
+    impl->frame({}, impl->surfaceSwapchain);
 }
 #else
 Panel::Panel() : impl(std::make_unique<Impl>()) {
@@ -150,6 +217,9 @@ Panel::State Panel::poll() {
         if (event.type != XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) continue;
         const auto& change = reinterpret_cast<const XrEventDataSessionStateChanged&>(event);
         if (change.session != p.session) continue;
+#ifdef XR_USE_PLATFORM_ANDROID
+        p.visible = change.state == XR_SESSION_STATE_VISIBLE || change.state == XR_SESSION_STATE_FOCUSED;
+#endif
         switch (change.state) {
         case XR_SESSION_STATE_READY: {
             XrSessionBeginInfo begin{XR_TYPE_SESSION_BEGIN_INFO};
@@ -159,7 +229,7 @@ Panel::State Panel::poll() {
             break;
         }
         case XR_SESSION_STATE_STOPPING:
-            check(xrEndSession(p.session), "End headset session");
+            p.stopping = true;
             // Another session requires fresh sharing consent.
             p.state = State::finished;
             break;
@@ -187,21 +257,24 @@ void Panel::Impl::transfer(std::span<const std::uint8_t> rgba) {
 }
 
 bool Panel::present(std::span<const std::uint8_t> rgba) {
-    auto& p = *impl;
-    if (p.state != State::running) throw std::logic_error("No running headset session");
+    return impl->frame(rgba, impl->swapchain);
+}
+
+bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) {
+    if (state != State::running) throw std::logic_error("No running headset session");
     if (!rgba.empty() && rgba.size() != bytes) throw std::invalid_argument("Wrong RGBA frame size");
     XrFrameState frame{XR_TYPE_FRAME_STATE};
     XrFrameWaitInfo wait{XR_TYPE_FRAME_WAIT_INFO};
-    check(xrWaitFrame(p.session, &wait, &frame), "Wait for display time");
+    check(xrWaitFrame(session, &wait, &frame), "Wait for display time");
     XrFrameBeginInfo begin{XR_TYPE_FRAME_BEGIN_INFO};
-    check(xrBeginFrame(p.session, &begin), "Begin frame");
+    check(xrBeginFrame(session, &begin), "Begin frame");
 
     const bool upload = frame.shouldRender && !rgba.empty();
-    if (upload) p.transfer(rgba);
+    if (upload) transfer(rgba);
     XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-    quad.space = p.local;
+    quad.space = local;
     quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
-    quad.subImage.swapchain = p.swapchain;
+    quad.subImage.swapchain = target;
     quad.subImage.imageRect.extent = {width, height};
     quad.pose.orientation.w = 1;
     quad.pose.position.z = -1.5f;
@@ -210,11 +283,11 @@ bool Panel::present(std::span<const std::uint8_t> rgba) {
     XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
     end.displayTime = frame.predictedDisplayTime;
     end.environmentBlendMode = opaque;
-    if (frame.shouldRender && p.hasImage) {
+    if (frame.shouldRender && (target != swapchain || hasImage)) {
         end.layerCount = 1;
         end.layers = &layer;
     }
-    check(xrEndFrame(p.session, &end), "Present panel");
+    check(xrEndFrame(session, &end), "Present panel");
     return upload;
 }
 

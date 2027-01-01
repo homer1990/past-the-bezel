@@ -3,39 +3,74 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+#include "clip.hpp"
 #include "panel/card.hpp"
 #include "panel/panel.hpp"
 
 #include <android/log.h>
+#include <android/native_window_jni.h>
 #include <android_native_app_glue.h>
-#include <openxr/openxr.h>
-#include <openxr/openxr_platform.h>
-#include <cstring>
-#include <exception>
 #include <optional>
+#include <stdexcept>
 
 namespace {
-// Only query after the Android loader has received the VM and context.
-// Advertising an extension says nothing about a particular codec yet.
-void reportSurfaceSupport() {
-    const char* name = XR_KHR_ANDROID_SURFACE_SWAPCHAIN_EXTENSION_NAME;
-    std::uint32_t count = 0;
-    if (XR_FAILED(xrEnumerateInstanceExtensionProperties(nullptr, 0, &count, nullptr))) {
-        __android_log_print(ANDROID_LOG_WARN, "PastTheBezel", "%s query failed", name);
-        return;
+constexpr auto tag = "PastTheBezel";
+
+// One decoder and one Surface per visible interval. A failed video path
+// leaves the independent Vulkan card available for the rest of the launch.
+class Playback {
+public:
+    Playback(JNIEnv* env, ptb::Panel& panel) : env_(env), panel_(panel) {}
+    ~Playback() { stop(); }
+    Playback(const Playback&) = delete;
+    Playback& operator=(const Playback&) = delete;
+
+    bool update(android_app* app) {
+        if (failed_) return false;
+        if (!panel_.visible() || app->activityState != APP_CMD_RESUME || !app->window) {
+            stop();
+            return false;
+        }
+        try {
+            if (!clip_) {
+                if (env_->PushLocalFrame(8) != JNI_OK) throw std::runtime_error("Cannot create JNI frame");
+                localFrame_ = true;
+                auto surface = static_cast<jobject>(panel_.openSurface());
+                window_ = ANativeWindow_fromSurface(env_, surface);
+                if (!window_ || env_->ExceptionCheck()) throw std::runtime_error("Cannot open native video window");
+                clip_.emplace(app->activity->assetManager, window_);
+            }
+            if (clip_->tick() && !ready_) {
+                __android_log_print(ANDROID_LOG_INFO, tag, "First H.264 frame released to the OpenXR surface");
+                ready_ = true;
+            }
+        } catch (const std::exception& error) {
+            if (env_->ExceptionCheck()) env_->ExceptionClear();
+            __android_log_print(ANDROID_LOG_WARN, tag, "Static card fallback: %s", error.what());
+            stop();
+            failed_ = true;
+        }
+        return ready_;
     }
-    std::vector<XrExtensionProperties> extensions(count, XrExtensionProperties{XR_TYPE_EXTENSION_PROPERTIES});
-    if (XR_FAILED(xrEnumerateInstanceExtensionProperties(nullptr, count, &count, extensions.data()))) {
-        __android_log_print(ANDROID_LOG_WARN, "PastTheBezel", "%s query failed", name);
-        return;
+
+private:
+    void stop() noexcept {
+        clip_.reset();
+        if (window_) ANativeWindow_release(window_);
+        window_ = nullptr;
+        panel_.closeSurface();
+        if (localFrame_) env_->PopLocalFrame(nullptr);
+        localFrame_ = ready_ = false;
     }
-    bool supported = false;
-    for (const auto& extension : extensions) {
-        if (std::strcmp(extension.extensionName, name) == 0) supported = true;
-    }
-    __android_log_print(ANDROID_LOG_INFO, "PastTheBezel", "%s %s", name,
-                        supported ? "available" : "unavailable");
-}
+
+    JNIEnv* env_;
+    ptb::Panel& panel_;
+    ANativeWindow* window_{};
+    std::optional<ptb::Clip> clip_;
+    bool localFrame_ = false;
+    bool ready_ = false;
+    bool failed_ = false;
+};
 
 void receiveEvent(android_app* app, int timeout) {
     android_poll_source* source = nullptr;
@@ -43,22 +78,21 @@ void receiveEvent(android_app* app, int timeout) {
     if (source) source->process(app, source);
 }
 
-void showCard(android_app* app) {
-    std::optional<ptb::Panel> panel;
+void showPanel(android_app* app, JNIEnv* env) {
+    while (!app->destroyRequested && (app->activityState != APP_CMD_RESUME || !app->window))
+        receiveEvent(app, -1);
+    if (app->destroyRequested) return;
+
+    ptb::Panel panel(app->activity->vm, app->activity->clazz);
+    // Reverse destruction order also stops the decoder before xrEndSession
+    // on errors and when NativeActivity is destroyed without a STOPPING event.
+    Playback video(env, panel);
     auto card = ptb::testCard();
-    int delay = -1;
+    int delay = 0;
     while (!app->destroyRequested) {
         receiveEvent(app, delay);
         if (app->destroyRequested) return;
-        if (!panel) {
-            if (app->activityState != APP_CMD_RESUME || !app->window) continue;
-            panel.emplace(app->activity->vm, app->activity->clazz);
-            reportSurfaceSupport();
-        }
-
-        // OpenXR has its own lifecycle. Keep servicing it while Android
-        // changes focus so STOPPING can complete and no stale session is reused.
-        switch (panel->poll()) {
+        switch (panel.poll()) {
         case ptb::Panel::State::finished:
             return;
         case ptb::Panel::State::waiting:
@@ -66,7 +100,11 @@ void showCard(android_app* app) {
             break;
         case ptb::Panel::State::running:
             delay = 0;
-            if (panel->present(card)) card.clear();
+            if (card.empty() && video.update(app)) {
+                panel.presentSurface();
+            } else if (panel.present(card)) {
+                card.clear();
+            }
             break;
         }
     }
@@ -76,15 +114,15 @@ void showCard(android_app* app) {
 extern "C" void android_main(android_app* app) {
     auto* vm = app->activity->vm;
     JNIEnv* env = nullptr;
-    if (vm->AttachCurrentThread(&env, nullptr) == 0) {
+    if (vm->AttachCurrentThread(&env, nullptr) == JNI_OK) {
         try {
-            showCard(app);
+            showPanel(app, env);
         } catch (const std::exception& error) {
-            __android_log_print(ANDROID_LOG_ERROR, "PastTheBezel", "%s", error.what());
+            __android_log_print(ANDROID_LOG_ERROR, tag, "%s", error.what());
         }
         vm->DetachCurrentThread();
     } else {
-        __android_log_print(ANDROID_LOG_ERROR, "PastTheBezel", "Cannot attach the OpenXR thread");
+        __android_log_print(ANDROID_LOG_ERROR, tag, "Cannot attach the OpenXR thread");
     }
     if (!app->destroyRequested) ANativeActivity_finish(app->activity);
     // NativeActivity's UI thread waits for glue acknowledgements on shutdown.

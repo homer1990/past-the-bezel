@@ -46,7 +46,18 @@ jobs:
           if grep -Fq android.permission.INTERNET permissions.txt; then exit 1; fi
           unzip -t "$apk" lib/arm64-v8a/libptb_card.so
           unzip -t "$apk" lib/arm64-v8a/libopenxr_loader.so
-          sha256sum "$apk" > "$apk.sha256"
+          python3 - "$apk" <<'PYTHON'
+          import sys
+          from pathlib import Path
+          from zipfile import ZipFile, ZIP_STORED
+          with ZipFile(sys.argv[1]) as apk:
+              video = apk.getinfo("assets/motion.mp4")
+              if video.compress_type != ZIP_STORED:
+                  sys.exit("MediaExtractor requires a file descriptor for an uncompressed movie")
+              if apk.read(video) != Path("../xr/android/src/main/assets/motion.mp4").read_bytes():
+                  sys.exit("Bundled movie differs from the original")
+          PYTHON
+          sha256sum "$apk" | tee "$apk.sha256"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: ptb-quest-debug
