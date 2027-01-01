@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <application android:label="Past the Bezel · Trio" android:allowBackup="false"
+        android:hardwareAccelerated="true" android:theme="@android:style/Theme.Material.NoActionBar">
+        <activity android:name=".PanelActivity$A" android:exported="true"
+            android:resizeableActivity="true" android:launchMode="standard"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode">
+            <layout android:defaultWidth="680dp" android:defaultHeight="460dp"
+                android:minWidth="320dp" android:minHeight="300dp" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="com.oculus.intent.category.2D" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".PanelActivity$B" android:exported="false"
+            android:resizeableActivity="true" android:launchMode="standard"
+            android:taskAffinity="io.github.homer1990.pastthebezel.trio.b"
+            android:label="Trio · B"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode">
+            <layout android:defaultWidth="680dp" android:defaultHeight="460dp"
+                android:minWidth="320dp" android:minHeight="300dp" />
+        </activity>
+        <activity android:name=".PanelActivity$C" android:exported="false"
+            android:resizeableActivity="true" android:launchMode="standard"
+            android:taskAffinity="io.github.homer1990.pastthebezel.trio.c"
+            android:label="Trio · C"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode">
+            <layout android:defaultWidth="680dp" android:defaultHeight="460dp"
+                android:minWidth="320dp" android:minHeight="300dp" />
+        </activity>
+    </application>
+</manifest>

@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: MPL-2.0
+name: Quest Trio panels
+
+on:
+  push:
+    branches: [experiment/openxr-panel]
+    paths:
+      - xr/home-panels/**
+      - '!xr/home-panels/**/*.md'
+      - .github/workflows/quest-trio.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Select JDK 17 and install Android build tools
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          gradle-version: '8.13'
+          cache-disabled: true
+      - name: Test independent task state and recovery
+        run: |
+          javac --release 17 -d "$RUNNER_TEMP/trio" \
+            xr/home-panels/src/main/java/io/github/homer1990/pastthebezel/trio/PanelBoard.java xr/home-panels/tests/PanelBoardTest.java
+          java -cp "$RUNNER_TEMP/trio" io.github.homer1990.pastthebezel.trio.PanelBoardTest
+      - name: Build Trio
+        run: gradle --no-daemon -p xr/home-panels assembleDebug
+      - name: Check the package, three Home activities and absence of XR or window permissions
+        run: |
+          mkdir -p out
+          cp xr/home-panels/build/outputs/apk/debug/*.apk out/ptb-quest-trio.apk
+          cd out
+          apk=ptb-quest-trio.apk
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify --verbose "$apk"
+          "$tools/aapt" dump badging "$apk" > ../badging.txt
+          grep -F "package: name='io.github.homer1990.pastthebezel.trio'" ../badging.txt
+          grep -F "launchable-activity: name='io.github.homer1990.pastthebezel.trio.PanelActivity\$A'" ../badging.txt
+          "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > ../manifest.txt
+          grep -F 'com.oculus.intent.category.2D' ../manifest.txt
+          for letter in A B C; do
+            grep -F "io.github.homer1990.pastthebezel.trio.PanelActivity\$$letter" ../manifest.txt
+          done
+          if grep -Eq 'uses-permission|com.oculus.intent.category.VR|IMMERSIVE_HMD|uses-metavr-sdk' ../manifest.txt; then exit 1; fi
+          unzip -t "$apk" classes.dex
+          unzip -p "$apk" classes.dex > ../classes.dex
+          if grep -aqE 'VolumetricWindowManager|setParentWindowToken|Lmetavr/|org/khronos/openxr' ../classes.dex; then exit 1; fi
+          sha256sum "$apk" | tee "$apk.sha256"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ptb-quest-trio
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
