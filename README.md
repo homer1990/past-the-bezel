@@ -18,13 +18,11 @@ The [KWin script](kwin/README.md) moves an already-open floating window between 
 
 ## Headset experiments
 
-[Past the Bezel · Trio](xr/README.md#separate-home-panels) opens regular Quest Home panels with their own Android tasks. Open B from A and C from B. Can you drag B away, close A and still use both remaining panels? The [debug APK](https://github.com/homer1990/past-the-bezel/actions/runs/53182724659) installs alongside earlier builds. The headset test is pending.
+[Hinge 0.9](xr/README.md#hinge-window-controls) keeps the three movable Quest Home panels from [Trio](xr/README.md#separate-home-panels). On panel A, choose **Angle pad** to open one linked grid. Drag inside the pad to move the grid’s center. Try **Roll Z** at −30° and +30° and compare the outer edges of the linked grid. Home decides which placement requests to honor. [Get the Home build](https://github.com/homer1990/past-the-bezel/actions/runs/53216949309).
 
-[Home Check](xr/README.md#quest-home-window-test) requests angles for child windows. The Quest 3 reported a limit of two tethered children. Trio explores independent movement and closing. Home chooses the angles of its panels.
+[Hinge 3D 0.9](xr/README.md#android-card) lets you grab the whole panel with [hands](xr/README.md#hand-controls) or [Touch controllers](xr/README.md#touch-controls) after selecting **Open in 3D**. The first hand moves the center. The second can rotate a corner, tilt an edge or resize from inside the video. The regular Home sliders adjust the image inside the frame. Both views play the same local four-second clip. [Get the 3D build](https://github.com/homer1990/past-the-bezel/actions/runs/53217025508).
 
-[Past the Bezel · Pivot](xr/README.md#android-card) opens a resizable Quest Home window beside other apps. Tilt and rotate the video inside the window, or choose **Open in 3D** to grab and turn the entire panel with [hands](xr/README.md#hand-controls) or [Touch controllers](xr/README.md#touch-controls). Both views play the same local four-second clip. The moving dot and frame counter make playback failures visible.
-
-The earlier Motion and Controls builds ran on a physical Quest 3. The [Pivot build](https://github.com/homer1990/past-the-bezel/actions/runs/53177613097) adds two-hand controls in 3D. Hold a point with one hand and use the other to rotate a corner, tilt an edge or resize from inside the video. In Home, a Quest 3 tester saw the image turn inside a level rectangle. The two-hand gestures still need a headset test.
+On Quest 3, Trio’s panels appeared and could be moved. [Home Check](xr/README.md#quest-home-window-test) encountered a two-child limit. Both Hinge builds still need headset tests.
 
 The [Linux viewer](xr/README.md#linux-viewer) can request a window or virtual output from the desktop and submit frames to a Linux OpenXR runtime such as WiVRn. Live capture is unverified. The Android app and Linux viewer run independently. Direct streaming between them is still ahead.
 
