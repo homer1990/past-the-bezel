@@ -1,0 +1,72 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MPL-2.0
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Past the Bezel · Window handoff</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="handoff.js"></script>
+  <script defer src="ui.js"></script>
+</head>
+<body>
+  <svg width="0" height="0" aria-hidden="true" style="position:absolute">
+    <defs>
+      <symbol id="cloud" viewBox="0 0 48 36"><path d="M13 30a9 9 0 0 1-1-18 12 12 0 0 1 23.5 2 8 8 0 0 1 0 16H13Z"/>
+        <path d="M24 24V13m-5 5 5-5 5 5"/></symbol>
+      <symbol id="monitor" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4M7 21h10"/></symbol>
+      <symbol id="visor" viewBox="0 0 24 24"><path d="M2 10 Q2 6 6 6h12q4 0 4 4v5c0 3-4 4-6 2l-2-2q-2-2-4 0l-2 2c-2 2-6 1-6-2Z"/><path d="M6 10v2m12-2v2"/></symbol>
+      <symbol id="screen" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="1"/><path d="M6 16h12"/></symbol>
+    </defs>
+  </svg>
+  <main>
+    <header>
+      <div class="brand"><svg viewBox="0 0 34 30" aria-hidden="true"><path d="M17 7H2v20h24V16"/><path d="M12 18 30 2M18 2h12v12"/></svg> Past the Bezel</div>
+      <span class="tag">Offline simulation</span>
+    </header>
+    <h1>One window, three places.</h1>
+    <p>Edit the note. Drag its title bar to another display or select a destination to send it there.</p>
+
+    <section id="room" aria-label="Simulated room">
+      <article data-id="desk">
+        <h2><svg aria-hidden="true"><use href="#monitor"/></svg>Desk monitor</h2>
+        <div class="surface">
+          <button class="send" aria-label="Move note to desk monitor"><svg aria-hidden="true"><use href="#cloud"/></svg><span>Move here</span></button>
+          <div id="editor">
+            <div id="handle" title="Drag to move this window"><span aria-hidden="true">⠿</span> Bench notes <small>Unsaved</small></div>
+            <textarea spellcheck="false" aria-label="Editable bench notes" autocomplete="off">Check pin 4 on the board.&#10;&#10;Next measurement…</textarea>
+          </div>
+        </div>
+      </article>
+      <article data-id="xr">
+        <h2><svg aria-hidden="true"><use href="#visor"/></svg>Headset</h2>
+        <div class="surface">
+          <button class="send" aria-label="Move note to headset"><svg aria-hidden="true"><use href="#cloud"/></svg><span>Move here</span></button>
+        </div>
+      </article>
+      <article data-id="wall">
+        <h2><svg aria-hidden="true"><use href="#screen"/></svg>Wall display</h2>
+        <div class="surface">
+          <button class="send" aria-label="Move note to wall display"><svg aria-hidden="true"><use href="#cloud"/></svg><span>Move here</span></button>
+        </div>
+      </article>
+    </section>
+    <section id="controls" aria-label="Simulate a transfer failure">
+      <div><h2>Interrupt a handoff</h2>
+      <p>Hold the first frame, send the note to the headset, then disconnect it.</p></div>
+      <label><input id="hold" type="checkbox" autocomplete="off"> Hold first frame</label>
+      <button id="link">Disconnect headset</button>
+    </section>
+    <section id="status" aria-label="Current state" role="status">
+      <div><small>Input</small><strong id="owner">Desk monitor</strong></div>
+      <div><small>Last event</small><span id="event">The editor is running on the desk computer.</span></div>
+      <button id="cancel" hidden>Cancel move</button>
+    </section>
+    <footer>Browser demo only. No desktop capture or network connection. Reloading clears your edits.</footer>
+    <noscript>Enable JavaScript to try the simulation.</noscript>
+  </main>
+</body>
+</html>

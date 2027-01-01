@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1080" height="320" viewBox="0 0 1080 320" role="img" aria-labelledby="title description">
+  <title id="title">Moving one editor between displays</title>
+  <desc id="description">A note with the same unfinished line moves from a desk monitor into a headset and then onto a wall display. The original computer runs the editor throughout.</desc>
+  <defs>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M24 0H0V24" fill="none" stroke="#1b2b3c" stroke-width="1"/>
+    </pattern>
+    <linearGradient id="beam" x2="0" y2="1">
+      <stop stop-color="#74e6c1" stop-opacity=".18"/>
+      <stop offset="1" stop-color="#74e6c1" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="visor" x2="0" y2="1">
+      <stop stop-color="#394965"/>
+      <stop offset="1" stop-color="#1b273d"/>
+    </linearGradient>
+    <g id="note">
+      <rect x="-66" y="-42" width="132" height="84" rx="7" fill="#122d32" stroke="#74e6c1" stroke-width="2"/>
+      <path d="M-65-25V-35Q-65-41-59-41H59Q65-41 65-35V-25Z" fill="#74e6c1"/>
+      <path d="M-55-33h.2m8 0h.2m8 0h.2" stroke="#122d32" stroke-width="4" stroke-linecap="round"/>
+      <path d="M-49-10h39m-39 14h91m-91 12h60" stroke="#bcebdd" stroke-width="3.5"/>
+      <path d="M18 10V23" stroke="#74e6c1" stroke-width="2"/>
+    </g>
+    <g id="arrow" stroke="#74e6c1" stroke-width="2.5" stroke-linecap="round" fill="none">
+      <path d="M0 0H126" stroke-dasharray="3 8"/>
+      <path d="M119-7l9 7-9 7" stroke-linejoin="round"/>
+    </g>
+  </defs>
+  <rect width="1080" height="320" rx="20" fill="#0c1520"/>
+  <rect width="1080" height="320" rx="20" fill="url(#grid)"/>
+  <g stroke="#abb7ff" stroke-width="2.5" stroke-linejoin="round">
+    <!-- Desk monitor and pedestal -->
+    <path d="M170 166l-4 27h36l-4-27z" fill="#25324d"/>
+    <path d="M143 197h82l-6-5h-70z" fill="#abb7ff"/>
+    <rect x="69" y="36" width="230" height="135" rx="9" fill="#202c43"/>
+    <rect x="76" y="43" width="216" height="115" rx="3" fill="#101d2e" stroke="none"/>
+    <path d="M271 164h11" stroke-linecap="round" stroke-width="2"/>
+    <!-- Projected panel and headset -->
+    <path d="M474 111h132l-35 42h-62z" stroke="none" fill="url(#beam)"/>
+    <path d="M474 111l35 42m97-42-35 42" stroke="#74e6c1" stroke-width="1.5" opacity=".55"/>
+    <path d="M456 167c-5-26 13-38 39-41q45-5 90 0c26 3 44 15 39 41l-14 3q2-29-34-31h-72q-36 2-34 31z" fill="#1b273d"/>
+    <path d="M522 127q18-6 36 0l-4 20h-28z" fill="#394965"/>
+    <path d="M470 150l-20 6v20l20 7m140-33 20 6v20l-20 7" fill="#25324d"/>
+    <path d="M463 165q0-20 19-22 58-7 116 0 19 2 19 22v6q0 26-23 26h-27c-16 0-14-14-27-14s-11 14-27 14h-27q-23 0-23-26z" fill="url(#visor)"/>
+    <path d="M488 159v17m104-17v17" stroke="#0c1520" stroke-linecap="round" stroke-width="11"/>
+    <path d="M488 159v1m104-1v1" stroke-linecap="round" stroke-width="4"/>
+    <!-- Wall display and mounting surface -->
+    <path d="M774 25h243m-243 172h243m-264-13V38m286 146V38" stroke="#394866" stroke-width="1.5"/>
+    <rect x="763" y="35" width="266" height="152" rx="5" fill="#101d2e"/>
+    <path d="M770 43h252v136H770z" fill="none" stroke="#344664" stroke-width="1.5"/>
+  </g>
+  <use xlink:href="#note" x="184" y="100"/>
+  <use xlink:href="#arrow" x="320" y="91"/>
+  <use xlink:href="#note" x="540" y="69"/>
+  <use xlink:href="#arrow" transform="translate(622 91) scale(.9 1)"/>
+  <use xlink:href="#note" x="896" y="111"/>
+  <g font-family="sans-serif" font-size="21" font-weight="600" text-anchor="middle" fill="#edf3fb">
+    <text x="184" y="236">Desk monitor</text>
+    <text x="540" y="236">Headset</text>
+    <text x="896" y="236">Wall display</text>
+  </g>
+  <path d="M62 258h956" stroke="#344664" stroke-width="1.5"/>
+  <g fill="none" stroke="#74e6c1" stroke-width="2">
+    <rect x="329" y="277" width="26" height="20" rx="3"/>
+    <path d="M329 287h26m-21-5h4m-4 10h4"/>
+  </g>
+  <text x="558" y="294" fill="#c6d4e4" text-anchor="middle" font-family="sans-serif" font-size="18">The editor stays on the original computer.</text>
+</svg>
