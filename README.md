@@ -18,9 +18,9 @@ The [KWin script](kwin/README.md) moves an already-open floating window between 
 
 ## Headset experiment · OpenXR
 
-The [standalone Android app](xr/README.md#android-card) plays a four-second H.264 loop on a local OpenXR panel. A moving dot and frame counter make playback failures visible. The [Touch controls](xr/README.md#touch-controls) move, resize and recenter the panel and pause the clip. The [Linux viewer](xr/README.md#linux-viewer) uses the same C++ renderer and can request a single window or a new virtual output from the desktop. With a Linux OpenXR runtime such as WiVRn, this gives us a way to try the KWin handoff in VR.
+[Past the Bezel · Spatial](xr/README.md#android-card) opens a resizable Quest Home window beside other apps. Tilt and rotate the video inside the window, or choose **Open in 3D** to grab and turn the entire panel with [hands](xr/README.md#hand-controls) or [Touch controllers](xr/README.md#touch-controls). Both views play the same local four-second clip. The moving dot and frame counter make playback failures visible.
 
-The first Motion build played on a physical Quest 3 and stayed in place during head turns. The [Controls build](https://github.com/homer1990/past-the-bezel/actions) adds local interaction. Controller behavior and live desktop capture still need hardware verification. The two programs run independently. Direct window streaming to our own Android app is a future experiment.
+The earlier Motion and Controls builds ran on a physical Quest 3. The [Spatial build](https://github.com/homer1990/past-the-bezel/actions/runs/53176529847) adds the Home window, hand gestures and three-axis rotation. These need a headset test. The [Linux viewer](xr/README.md#linux-viewer) can request a window or virtual output from the desktop and submit frames to a Linux OpenXR runtime such as WiVRn. Live capture is unverified. The Android app and Linux viewer run independently. Direct streaming between them is still ahead.
 
 ## Browser simulation
 
