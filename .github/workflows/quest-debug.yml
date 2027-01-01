@@ -36,13 +36,13 @@ jobs:
       - name: Verify native libraries, signature and offline permissions
         run: |
           mkdir -p out
-          cp xr/android/build/outputs/apk/debug/*.apk out/ptb-quest-spatial.apk
+          cp xr/android/build/outputs/apk/debug/*.apk out/ptb-quest-pivot.apk
           cd out
-          apk=ptb-quest-spatial.apk
+          apk=ptb-quest-pivot.apk
           tools="$ANDROID_HOME/build-tools/34.0.0"
           "$tools/apksigner" verify --verbose "$apk"
           "$tools/aapt" dump badging "$apk" > ../badging.txt
-          grep -F "package: name='io.github.homer1990.pastthebezel.spatial'" ../badging.txt
+          grep -F "package: name='io.github.homer1990.pastthebezel.pivot'" ../badging.txt
           grep -F "launchable-activity: name='io.github.homer1990.pastthebezel.card.PanelActivity'" ../badging.txt
           "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > ../manifest.txt
           grep -F 'com.oculus.intent.category.2D' ../manifest.txt
@@ -70,7 +70,7 @@ jobs:
           sha256sum "$apk" | tee "$apk.sha256"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: ptb-quest-spatial
+          name: ptb-quest-pivot
           path: out/
           if-no-files-found: error
           retention-days: 7

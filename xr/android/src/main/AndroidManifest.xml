@@ -9,7 +9,7 @@
     <uses-feature android:name="oculus.software.handtracking" android:required="false" />
     <uses-permission android:name="com.oculus.permission.HAND_TRACKING" />
 
-    <application android:label="Past the Bezel · Spatial"
+    <application android:label="Past the Bezel · Pivot"
         android:allowBackup="false" android:hardwareAccelerated="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <meta-data android:name="com.oculus.supportedDevices" android:value="quest3" />

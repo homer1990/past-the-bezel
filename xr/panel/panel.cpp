@@ -60,6 +60,7 @@ struct Panel::Impl {
     bool focused = false;
     bool resumed = true;
     bool visible = false;
+    std::uint32_t maxLayers = 0;
     XrSwapchain hints{};
     std::vector<XrSwapchainImageVulkan2KHR> hintImages;
     void readControls(const XrFrameState& frame);
@@ -187,6 +188,7 @@ void Panel::Impl::openControls(XrSystemId system) {
         __android_log_print(ANDROID_LOG_WARN, "PastTheBezel", "Viewer space unavailable");
     }
     if (!haveProperties || props.graphicsProperties.maxLayerCount < 3) return;
+    maxLayers = props.graphicsProperties.maxLayerCount;
     try {
         createSwapchain(hints, hintImages);
     } catch (const std::exception& error) {
@@ -398,7 +400,7 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
     readControls(frame);
     quad.pose = placement.pose();
     quad.size = {placement.width(), placement.height()};
-    XrCompositionLayerQuad strip{}, pointer{};
+    XrCompositionLayerQuad strip{}, guide{}, pointer{}, tool{};
 #else
     quad.pose.orientation.w = 1;
     quad.pose.position.z = -1.5f;
@@ -408,7 +410,7 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
     XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
     end.displayTime = frame.predictedDisplayTime;
     end.environmentBlendMode = opaque;
-    const XrCompositionLayerBaseHeader* layers[3]{};
+    const XrCompositionLayerBaseHeader* layers[5]{};
     auto add = [&](const XrCompositionLayerQuad& item) {
         layers[end.layerCount++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&item);
     };
@@ -430,18 +432,40 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
             strip.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT |
                                XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
             strip.subImage.swapchain = hints;
-            const int row = (placement.optical() ? 256 : 0) + (placement.paused() ? 96 : 0);
+            const bool editing = placement.optical() && placement.grabbed();
+            const int row = editing ? 448 : (placement.optical() ? 256 : 0) + (placement.paused() ? 96 : 0);
             strip.subImage.imageRect = {{0, row}, {1280, 96}};
             strip.size = {placement.width(), placement.width() * Placement::stripHeight};
             strip.pose = placement.offset(0, placement.stripY(), 0);
             add(strip);
-            if (const auto cursor = placement.cursor()) {
+            if (editing && maxLayers >= 5) {
+                guide = strip;
+                guide.subImage.imageRect = {{0, 552}, {288, 162}};
+                guide.size = quad.size;
+                guide.pose = placement.offset(0, 0, 0.001f);
+                add(guide);
+            }
+            // On a three-layer runtime give the moving tool priority over
+            // the pivot marker. Both cursors use the same static atlas.
+            const auto handle = placement.handle();
+            if (const auto cursor = placement.cursor(); cursor && (!handle || maxLayers >= 4)) {
                 pointer = strip;
                 pointer.pose = *cursor;
                 pointer.subImage.imageRect = {{placement.grabbed() ? 64 : 0, 192}, {64, 64}};
                 const float size = placement.width() * 0.035f;
                 pointer.size = {size, size};
                 add(pointer);
+            }
+            if (handle) {
+                tool = strip;
+                const int x = 320 + 240 * static_cast<int>(handle->tool);
+                tool.subImage.imageRect = {{x, handle->engaged ? 632 : 552}, {240, 72}};
+                const float pixel = placement.width() / 1280;
+                tool.size = {240 * pixel, 72 * pixel};
+                // The ring is at (36,36), 84 pixels left of the sprite centre.
+                tool.pose = placement.offset(handle->u * placement.width() + 84 * pixel,
+                                             handle->v * placement.height(), 0.003f);
+                add(tool);
             }
         }
 #endif

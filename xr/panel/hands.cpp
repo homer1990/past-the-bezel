@@ -89,7 +89,6 @@ void Hands::read(Input& input, XrSpace local, XrTime time) {
 
         hand.optical = true;
         hand.aim = aim.aimPose;
-        hand.rotation = palm.pose.orientation;
         hand.palm = palm.pose.position;
 
         // One neutral sample arms both gestures. Never turn a held pinch

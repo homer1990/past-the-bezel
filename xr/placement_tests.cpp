@@ -136,13 +136,11 @@ void turnPanel() {
     auto input = pointing();
     auto& hand = input.hands[1];
     hand.aim->position = {0.2f, 0.11f, 0};
-    hand.optical = true;
-    hand.rotation = front.orientation;
     panel.update(input, step);
     hand.grip = 1;
     panel.update(input, step);
-    // Rotate x to y, y to z and z to x. Keep the optical ray fixed.
-    hand.rotation = XrQuaternionf{0.5f, 0.5f, 0.5f, 0.5f};
+    // Rotate x to y, y to z and z to x. Keep the controller ray on the pivot.
+    hand.aim = XrPosef{{0.5f, 0.5f, 0.5f, 0.5f}, {1.7f, 0.11f, -1.5f}};
     panel.update(input, step);
     const auto p = panel.pose().position;
     expect(near(p.x, 0.2f) && near(p.y, -0.09f) && near(p.z, -1.61f), "Pivot slipped");
@@ -152,7 +150,6 @@ void turnPanel() {
 
     // Re-grab from its new front with the wrist in a different pose.
     hand.grip = 0;
-    hand.rotation = front.orientation;
     hand.aim = XrPosef{panel.pose().orientation, {p.x + 1, p.y, p.z}};
     panel.update(input, step);
     hand.grip = 1;
@@ -187,7 +184,7 @@ void resizeWithHands() {
     auto& left = input.hands[0];
     left = right;
     left.palm->x = -0.2f;
-    left.aim->position.x = -1; // Only the first pinch needs to hit the panel.
+    left.aim->position.x = -0.2f; // A second pinch in the interior selects size.
     panel.update(input, step);
     right.grip = 1;
     panel.update(input, step);
@@ -210,6 +207,142 @@ void resizeWithHands() {
     right.center = true;
     panel.update(input, step);
     expect(!panel.grabbed() && near(panel.width(), 1.3f), "Hand recenter failed");
+}
+
+using Tool = ptb::Placement::Tool;
+
+struct Pinches {
+    ptb::Placement panel;
+    ptb::Input input = pointing();
+    ptb::Hand& first;
+    ptb::Hand& second;
+
+    explicit Pinches(int owner, float x = 0, float y = 0)
+        : first(input.hands[owner]), second(input.hands[1 - owner]) {
+        first.aim = second.aim = front;
+        first.aim->position = {x, y, 0};
+        first.optical = second.optical = true;
+        first.palm = XrVector3f{-0.2f, 0, 0};
+        second.palm = XrVector3f{0.2f, 0, 0};
+        first.grip = second.grip = 0;
+        tick();
+        first.grip = 1;
+        tick();
+        expect(panel.grabbed(), "First pinch failed");
+    }
+
+    void tick() { panel.update(input, step); }
+
+    void select(float u, float v, Tool expected) {
+        second.grip = 0;
+        second.aim = panel.offset(u * panel.width(), v * panel.height(), 1);
+        tick();
+        auto h = panel.handle();
+        expect(h && h->tool == expected && !h->engaged, "Wrong hover tool");
+        const auto before = panel.pose();
+        second.grip = 1;
+        tick();
+        h = panel.handle();
+        expect(h && h->tool == expected && h->engaged, "Wrong pinched tool");
+        expect(near(panel.pose().orientation.w, before.orientation.w) &&
+               near(panel.pose().position.z, before.position.z), "Second pinch jumped");
+    }
+};
+
+void cornerPivot() {
+    for (int owner : {0, 1}) {
+        for (float dx : {-1.f, 1.f}) for (float dy : {-1.f, 1.f}) {
+            Pinches g(owner, 0.16f, -0.07f);
+            g.first.aim->orientation = {0, 0, 0.6f, 0.8f};
+            g.tick();
+            expect(near(g.panel.pose().orientation.w, 1), "Single pinch rotated the panel");
+            g.select(0.44f * dx, 0.44f * dy, Tool::rotate);
+            auto& tip = g.second.aim->position;
+            // A quarter turn around an off-centre anchor with the second ray
+            // also crossing the starting panel boundary.
+            tip = {0.16f - (tip.y + 0.07f), -0.07f + (tip.x - 0.16f), tip.z};
+            g.second.palm->z += 0.1f;
+            g.tick();
+            auto q = g.panel.pose().orientation;
+            expect(near(q.x, 0) && near(q.y, 0) && near(q.z, 0.70710678f) &&
+                   near(q.w, 0.70710678f), "Corner failed to isolate rotation");
+            auto pivot = g.panel.offset(0.16f, -0.07f, 0).position;
+            expect(near(pivot.x, 0.16f) && near(pivot.y, -0.07f) && near(pivot.z, -1.5f) &&
+                   near(g.panel.width(), 1.3f), "Rotating a corner moved the pivot or resized");
+            g.second.grip = 0;
+            g.first.aim->position.x += 0.15f;
+            g.tick();
+            expect(g.panel.grabbed() && near(g.panel.pose().orientation.z, q.z) &&
+                   near(g.panel.cursor()->position.x, 0.31f), "Rotation jumped on release");
+
+            // A side after a roll still tilts about the panel-local Y axis.
+            g.select(0.45f, 0, Tool::tiltY);
+            g.second.palm->z += 0.104f;
+            g.tick();
+            const auto edge = g.panel.offset(0.65f, -0.07f, 0).position;
+            expect(near(edge.z, -1.5f + 0.49f*0.5f), "Tilt used world axes after roll");
+        }
+    }
+}
+
+void edgePivot() {
+    for (float sign : {-1.f, 1.f}) for (bool pitch : {true, false}) {
+        Pinches g(0);
+        const auto tool = pitch ? Tool::tiltX : Tool::tiltY;
+        g.select(pitch ? 0 : sign*0.45f, pitch ? sign*0.45f : 0, tool);
+        g.second.aim = front;
+        g.first.palm->z += 0.06f;
+        g.second.palm->z += 0.063f;
+        g.tick();
+        expect(near(g.panel.pose().orientation.w, 1), "Common motion or jitter changed tilt");
+        g.second.palm->z = g.first.palm->z + 0.104f;
+        for (int i = 0; i < 50; ++i) g.tick();
+        auto q = g.panel.pose().orientation;
+        expect(g.panel.handle() && g.panel.handle()->tool == tool &&
+               near(q.x, pitch ? sign*0.258819f : 0) && near(q.y, pitch ? 0 : -sign*0.258819f) &&
+               near(q.z, 0) && near(g.panel.width(), 1.3f), "Edge changed tool, angle or size");
+        g.second.palm->z -= 0.208f;
+        g.tick();
+        expect(near(g.panel.pose().orientation.x, -q.x) && near(g.panel.pose().orientation.y, -q.y),
+               "Push did not reverse pull");
+        g.second.palm->z += 1;
+        g.tick();
+        expect(near(g.panel.pose().orientation.w, 0.79335334f), "Tilt limit failed");
+        g.second.aim.reset();
+        g.tick();
+        g.second.aim = front;
+        g.second.palm->z = 0;
+        g.tick();
+        expect(!g.panel.handle() && near(g.panel.pose().orientation.w, 0.79335334f),
+               "Tracking recovery resumed a held pinch");
+    }
+}
+
+void missedPinch() {
+    Pinches g(1);
+    for (auto point : {XrVector3f{1, 0, 0}, XrVector3f{0.52f, g.panel.stripY(), 0}}) {
+        g.second.aim->position = point;
+        g.second.grip = 0;
+        g.tick();
+        g.second.grip = 1;
+        g.tick();
+        g.second.aim = front;
+        g.second.palm->x += 0.1f;
+        g.tick();
+        expect(!g.panel.handle() && !g.panel.requestedHome() && near(g.panel.width(), 1.3f),
+               "Missed second pinch acted on the panel");
+    }
+    g.select(0.45f, 0.45f, Tool::rotate);
+    g.first.grip = 0;
+    g.tick();
+    expect(!g.panel.grabbed() && !g.panel.handle(), "Secondary inherited the grab");
+    g.first.grip = 1;
+    g.tick();
+    expect(g.panel.grabbed() && !g.panel.handle(), "Held pinch reactivated on a new grab");
+    g.select(0.45f, 0, Tool::tiltY);
+    g.panel.cancelGrab();
+    g.tick();
+    expect(!g.panel.grabbed() && !g.panel.handle(), "Focus loss retained a tool");
 }
 
 void toolbar() {
@@ -247,7 +380,12 @@ void atlas() {
     const auto alpha = [&](int x, int y) { return pixels[(y*ptb::Panel::width + x)*4 + 3]; };
     expect(alpha(32,224) == 0 && alpha(96,224) == 255, "Hover and grip must be distinct");
     expect(alpha(0,0) == 0 && alpha(640,48) && alpha(640,144) &&
-           alpha(640,304) && alpha(640,400) && !alpha(640,550), "Strip alignment");
+           alpha(640,304) && alpha(640,400) && alpha(640,496) && !alpha(640,550), "Strip alignment");
+    expect(alpha(3,555) && !alpha(144,633), "Frame hides panel");
+    for (int x : {320, 560, 800, 1040}) {
+        for (int y : {552, 632})
+            expect(alpha(x + 36, y + 13) && alpha(x + 100, y + 36), "Missing tool ring or label");
+    }
 }
 } // namespace
 
@@ -257,6 +395,9 @@ int main() try {
     adjustAndReset();
     turnPanel();
     resizeWithHands();
+    cornerPivot();
+    edgePivot();
+    missedPinch();
     toolbar();
     atlas();
     std::cout << "Panel placement and controls passed.\n";

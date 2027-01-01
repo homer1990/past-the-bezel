@@ -107,18 +107,31 @@ struct Atlas {
         }
     }
 
-    void strip(float y, bool paused, bool optical) {
+    void backdrop(float y) {
         box(2, y - 46, 1276, 92, 24, edge);
         box(4, y - 44, 1272, 88, 22, ink);
-        auto key = [&](float x, std::string_view word) {
-            box(x, y - 25, 19 * float(word.size()) + 21, 50, 11, mint);
-            text(x + 14, y, word, true);
-        };
-        key(22, optical ? "PINCH" : "GRIP");
-        text(154, y, "MOVE/TILT");
-        box(363, y - 22, 2, 44, 1, edge);
-        key(382, optical ? "BOTH" : "STICK");
-        text(optical ? 495 : 514, y, "SIZE");
+    }
+
+    void key(float x, float y, std::string_view word) {
+        box(x, y - 25, 19 * float(word.size()) + 21, 50, 11, mint);
+        text(x + 14, y, word, true);
+    }
+
+    void strip(float y, bool paused, bool optical) {
+        backdrop(y);
+        if (optical) {
+            key(44, y, "PINCH");
+            text(182, y, "MOVE");
+            box(309, y - 22, 2, 44, 1, edge);
+            key(350, y, "HOLD");
+            text(469, y, "TOOLS");
+        } else {
+            key(22, y, "GRIP");
+            text(154, y, "MOVE/TILT");
+            box(363, y - 22, 2, 44, 1, edge);
+            key(382, y, "STICK");
+            text(514, y, "SIZE");
+        }
 
         // Match the three hit regions in Placement::hit.
         auto button = [&](float x, std::string_view label, Color bg, bool dark) {
@@ -130,6 +143,83 @@ struct Atlas {
         button(844, paused ? "RESUME" : "PAUSE", paused ? mint : coral, true);
         button(1058, "HOME", paper, true);
     }
+
+    void grabGuide() {
+        constexpr float y = 496;
+        backdrop(y);
+        for (float x : {426.f, 853.f}) box(x - 1, y - 22, 2, 44, 1, edge);
+        key(71, y, "CORNER");
+        text(228, y, "ROTATE");
+        key(539, y, "EDGE");
+        text(658, y, "TILT");
+        key(946, y, "INSIDE");
+        text(1103, y, "SIZE");
+    }
+
+    void frame() {
+        // The outer eighth of each dimension is a handle. End the brackets
+        // at those boundaries and leave the picture between them clear.
+        for (float radius : {2.f, 1.f}) {
+            const Color accent = radius == 2 ? ink : mint;
+            const Color marker = radius == 2 ? ink : Color{137, 189, 190};
+            for (float dx : {-1.f, 1.f}) {
+                const float x = 144 + dx * 141;
+                for (float dy : {-1.f, 1.f}) {
+                    const float y = 633 + dy * 78;
+                    line({x, y}, {144 + dx * 109, y}, radius, accent);
+                    line({x, y}, {x, 633 + dy * 62}, radius, accent);
+                }
+                line({x, 624}, {x, 642}, radius, marker);
+                const float y = 633 + dx * 78;
+                line({130, y}, {158, y}, radius, marker);
+            }
+        }
+    }
+
+    void tool(float x, float y, std::string_view label, Color accent) {
+        box(x + 74, y + 9, 158, 54, 15, accent);
+        box(x + 76, y + 11, 154, 50, 13, ink);
+        text(x + 157 - 11 * float(label.size()), y + 36, label);
+
+        // Both the ring and glyph have dark outlines over light video.
+        auto center = [=](Point p) { return Point{x + 36 + p.x, y + 36 + p.y}; };
+        for (bool outline : {true, false}) {
+            const Color color = outline ? ink : accent;
+            paint(x, y, x + 72, y + 72, color, [=](float u, float v) {
+                const float r = std::hypot(u - x - 36, v - y - 36);
+                return std::abs(r - 23) - (outline ? 6.f : 3.f);
+            });
+            auto segment = [&](Point a, Point b) {
+                line(center(a), center(b), outline ? 3.6f : 1.8f, color);
+            };
+            if (label == "ROTATE") {
+                Point p{8, 6};
+                for (Point q : {Point{3, 10}, {-4, 9}, {-9, 4}, {-9, -4}, {-4, -9},
+                                {3, -10}, {8, -6}, {10, -1}}) {
+                    segment(p, q);
+                    p = q;
+                }
+                segment({10, -1}, {3, -3});
+                segment({10, -1}, {12, -8});
+            } else if (label == "SIZE") {
+                segment({-8, 8}, {8, -8});
+                segment({-8, 8}, {-8, 0});
+                segment({-8, 8}, {0, 8});
+                segment({8, -8}, {8, 0});
+                segment({8, -8}, {0, -8});
+            } else {
+                // The user pushes or pulls the edge in depth. Show perspective
+                // on the corresponding axis instead of suggesting a planar drag.
+                auto tilt = [&](float u, float v) {
+                    return label == "TILT X" ? Point{u, v} : Point{v, u};
+                };
+                segment(tilt(-6, -9), tilt(6, -9));
+                segment(tilt(-11, 8), tilt(11, 8));
+                segment(tilt(-11, 8), tilt(-6, -9));
+                segment(tilt(11, 8), tilt(6, -9));
+            }
+        }
+    }
 };
 } // namespace
 
@@ -139,6 +229,15 @@ std::vector<std::uint8_t> hintAtlas() {
     atlas.strip(144, true, false);
     atlas.strip(304, false, true);
     atlas.strip(400, true, true);
+    atlas.grabGuide();
+    atlas.frame();
+    for (float y : {552.f, 632.f}) {
+        const Color color = y == 552 ? mint : coral;
+        atlas.tool(320, y, "ROTATE", color);
+        atlas.tool(560, y, "TILT X", color);
+        atlas.tool(800, y, "TILT Y", color);
+        atlas.tool(1040, y, "SIZE", color);
+    }
     // Dark rims keep the pointer visible over white and matching colors.
     auto ring = [](float x, float y) {
         return std::abs(std::hypot(x - 32, y - 224) - 20);

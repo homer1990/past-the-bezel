@@ -19,8 +19,7 @@ struct Hand {
     bool center = false;
     bool pause = false;
     bool optical = false;
-    // The hand ray aims at the grab point. The palm supplies wrist rotation.
-    std::optional<XrQuaternionf> rotation;
+    // The rays choose points on the panel. Palm separation supplies depth and scale.
     std::optional<XrVector3f> palm;
 };
 
@@ -43,6 +42,15 @@ public:
     bool optical() const { return optical_; }
     bool requestedHome() const { return requestedHome_; }
     std::optional<XrPosef> cursor() const;
+
+    enum class Tool { rotate, tiltX, tiltY, size };
+    struct Handle {
+        Tool tool;
+        float u, v; // panel fractions relative to centre
+        bool engaged;
+    };
+    std::optional<Handle> handle() const { return handle_; }
+
     static constexpr float stripHeight = 96.f / 1280;
     float stripY() const { return -height()/2 - (0.015f + stripHeight/2) * width_; }
 
@@ -53,14 +61,20 @@ private:
     struct Hit { float u, v, distance; Target target; };
     std::optional<Hit> hit(const XrPosef& aim, bool toolbar) const;
     void recenter(const XrPosef& head);
-    void scaleFromHands(const Input& input, bool secondPressed);
+    void moveHands(const Input& input, XrVector3f pivot, bool secondPressed);
+    void anchor(XrVector3f pivot);
     void adjust(XrVector2f stick, float dt, const std::optional<XrPosef>& head);
     XrQuaternionf orientation_{0, 0, 0, 1};
     float width_ = 1.3f;
     XrVector3f position_{0, 0, -1.5f};
     std::optional<Hit> point_;
     XrQuaternionf gripOffset_{0, 0, 0, 1};
-    float scaleRatio_ = 0;
+    // Values captured once at the second pinch. Never integrate tracking noise.
+    std::optional<Handle> handle_;
+    XrQuaternionf startOrientation_{0, 0, 0, 1};
+    XrVector3f startSeparation_{};
+    float startWidth_ = 0;
+    float viewAngle_ = 0;
     bool optical_ = false;
     bool requestedHome_ = false;
     std::array<bool, 2> opticalSource_{};

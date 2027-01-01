@@ -50,6 +50,29 @@ XrVector3f forward(XrQuaternionf q) {
     return rotate(q, {0, 0, -1});
 }
 
+struct Projection { XrVector3f point; float distance; };
+
+// Work in the panel's own axes, including after a roll. The corner drag
+// may continue well beyond the bounds of the starting rectangle.
+std::optional<Projection> project(const XrPosef& aim, XrVector3f centre, XrQuaternionf orientation) {
+    const auto toPanel = inverse(orientation);
+    const auto origin = rotate(toPanel, along(aim.position, centre, -1));
+    const auto d = rotate(toPanel, forward(aim.orientation));
+    if (d.z >= -0.001f || origin.z <= 0) return {};
+    const float t = -origin.z / d.z;
+    return Projection{along(origin, d, t), t};
+}
+
+Placement::Tool toolAt(float u, float v) {
+    // The outer eighth of each dimension is a handle. Corners win ties.
+    const bool side = std::abs(u) >= 0.375f;
+    const bool end = std::abs(v) >= 0.375f;
+    if (side && end) return Placement::Tool::rotate;
+    if (side) return Placement::Tool::tiltY;
+    if (end) return Placement::Tool::tiltX;
+    return Placement::Tool::size;
+}
+
 float axis(float value) {
     const float amount = (std::abs(value) - deadZone) / (1 - deadZone);
     return std::copysign(std::clamp(amount, 0.f, 1.f), value);
@@ -70,14 +93,9 @@ std::optional<XrPosef> Placement::cursor() const {
 }
 
 std::optional<Placement::Hit> Placement::hit(const XrPosef& aim, bool toolbar) const {
-    // Intersect in panel coordinates. This works unchanged after pitch, yaw
-    // and roll, and keeps the button hit regions aligned with the artwork.
-    const auto toPanel = inverse(orientation_);
-    const auto origin = rotate(toPanel, along(aim.position, position_, -1));
-    const auto d = rotate(toPanel, forward(aim.orientation));
-    if (d.z >= -0.001f || origin.z <= 0) return {};
-    const float t = -origin.z / d.z;
-    const auto p = along(origin, d, t);
+    const auto sample = project(aim, position_, orientation_);
+    if (!sample) return {};
+    const auto [p, t] = *sample;
     const float u = p.x / width_, v = p.y / height();
     if (std::abs(u) > 0.5f) return {};
     if (std::abs(v) <= 0.5f) return Hit{u, v, t, Target::panel};
@@ -91,7 +109,7 @@ std::optional<Placement::Hit> Placement::hit(const XrPosef& aim, bool toolbar) c
 
 void Placement::cancelGrab() {
     owner_ = -1;
-    scaleRatio_ = 0;
+    handle_.reset();
     point_.reset();
     armed_.fill(false);
 }
@@ -122,17 +140,78 @@ void Placement::adjust(XrVector2f stick, float dt, const std::optional<XrPosef>&
     }
 }
 
-void Placement::scaleFromHands(const Input& input, bool secondPressed) {
+void Placement::anchor(XrVector3f pivot) {
+    position_ = along(pivot, rotate(orientation_, {point_->u * width_, point_->v * height(), 0}), -1);
+}
+
+void Placement::moveHands(const Input& input, XrVector3f pivot, bool secondPressed) {
     const auto& first = input.hands[owner_];
-    const auto& second = input.hands[1 - owner_];
-    if (!first.optical || !second.optical || !first.palm || !second.palm ||
-        !second.aim || second.grip.value_or(0) <= 0.35f) {
-        scaleRatio_ = 0;
+    const auto& other = input.hands[1 - owner_];
+    if (!other.optical || !other.aim || !other.grip || !other.palm || !first.palm) {
+        handle_.reset();
         return;
     }
-    const float distance = length(along(*first.palm, *second.palm, -1));
-    if (secondPressed && distance >= 0.08f) scaleRatio_ = width_ / distance;
-    if (scaleRatio_ > 0) width_ = std::clamp(scaleRatio_ * distance, 0.45f, 2.6f);
+
+    // Only a new pinch on the video can start a tool. A pinch that misses
+    // cannot activate later by drifting over a corner or a toolbar button.
+    if (*other.grip <= 0.35f || secondPressed) {
+        handle_.reset();
+        const auto target = hit(*other.aim, false);
+        if (!target) return;
+        const auto tool = toolAt(target->u, target->v);
+        const auto separation = along(*other.palm, *first.palm, -1);
+        if (tool == Tool::size && length(separation) < 0.08f) return;
+        if (tool == Tool::rotate && std::hypot(target->u - point_->u,
+                (target->v - point_->v) * height()/width_) < 0.06f) return;
+        handle_ = Handle{tool, target->u, target->v, secondPressed};
+        if (secondPressed) {
+            startOrientation_ = orientation_;
+            startSeparation_ = separation;
+            startWidth_ = width_;
+            const auto eye = input.head ? input.head->position : first.aim->position;
+            const auto view = rotate(inverse(orientation_), along(eye, pivot, -1));
+            viewAngle_ = std::atan2(tool == Tool::tiltX ? -view.y : view.x, view.z);
+        }
+        return;
+    }
+    if (!handle_ || !handle_->engaged) return;
+
+    const auto tool = handle_->tool;
+    const auto separation = along(*other.palm, *first.palm, -1);
+    if (tool == Tool::size) {
+        width_ = std::clamp(startWidth_ * length(separation) / length(startSeparation_), 0.45f, 2.6f);
+        return;
+    }
+
+    if (tool == Tool::rotate) {
+        const auto sample = project(*other.aim, pivot, startOrientation_);
+        if (!sample) return;
+        const auto& p = sample->point;
+        if (std::hypot(p.x, p.y) < 0.04f * width_) {
+            handle_.reset(); // A ray through the pivot has no well-defined angle.
+            return;
+        }
+        const float x = (handle_->u - point_->u) * width_;
+        const float y = (handle_->v - point_->v) * height();
+        const float half = 0.5f * std::atan2(x*p.y - y*p.x, x*p.x + y*p.y);
+        orientation_ = compose(startOrientation_, {0, 0, std::sin(half), std::cos(half)});
+        return;
+    }
+
+    // Pulling towards the user brings the pinched edge forward. Subtract
+    // common hand motion and ignore the first 4 mm of depth jitter.
+    const auto delta = rotate(inverse(startOrientation_), along(separation, startSeparation_, -1));
+    const float travel = std::copysign(std::max(std::abs(delta.z) - 0.004f, 0.f), delta.z);
+    const bool pitch = tool == Tool::tiltX;
+    const float direction = std::copysign(1.f, pitch ? handle_->v : -handle_->u);
+    constexpr float radiansPerMetre = 5.23598776f; // 30 degrees per 10 cm
+    constexpr float limit = 1.30899694f; // 75 degrees
+    const float angle = std::clamp(travel * radiansPerMetre * direction, -limit, limit);
+    // Keep repeated tilts from flipping the panel away from the starting view.
+    const float half = 0.5f * std::clamp(angle, std::min(0.f, viewAngle_ - limit),
+                                               std::max(0.f, viewAngle_ + limit));
+    const float s = std::sin(half);
+    orientation_ = compose(startOrientation_, {pitch ? s : 0.f, pitch ? 0.f : s, 0, std::cos(half)});
 }
 
 void Placement::update(const Input& input, float seconds) {
@@ -145,6 +224,7 @@ void Placement::update(const Input& input, float seconds) {
 
     std::array<std::optional<Hit>, 2> hits;
     std::array<bool, 2> down{};
+    const bool wasGrabbed = grabbed();
     int pressed = -1;
     for (int i = 0; i < 2; ++i) {
         const auto& hand = hands[i];
@@ -153,7 +233,7 @@ void Placement::update(const Input& input, float seconds) {
             opticalSource_[i] = hand.optical;
             armed_[i] = false;
             if (owner_ == i) owner_ = -1;
-            scaleRatio_ = 0;
+            handle_.reset();
         }
         if (!hand.aim || !hand.grip) continue;
         if (*hand.grip <= 0.35f) {
@@ -167,7 +247,8 @@ void Placement::update(const Input& input, float seconds) {
     }
 
     if (!grabbed()) {
-        scaleRatio_ = 0;
+        handle_.reset();
+        if (wasGrabbed) pressed = -1; // A simultaneous release cannot hand the panel over.
         if (pressed >= 0) {
             preferred_ = pressed;
         } else {
@@ -189,7 +270,7 @@ void Placement::update(const Input& input, float seconds) {
         if (pressed >= 0) {
             owner_ = pressed;
             const auto& hand = hands[owner_];
-            gripOffset_ = compose(inverse(hand.rotation.value_or(hand.aim->orientation)), orientation_);
+            if (!hand.optical) gripOffset_ = compose(inverse(hand.aim->orientation), orientation_);
         }
     }
     const auto& active = hands[preferred_];
@@ -199,12 +280,15 @@ void Placement::update(const Input& input, float seconds) {
         return;
     }
 
-    // Apply the change since the grip began. Preserve the initial palm
-    // offset so the same point stays under the ray.
-    scaleFromHands(input, down[1 - owner_]);
-    orientation_ = compose(active.rotation.value_or(active.aim->orientation), gripOffset_);
-    position_ = along(active.aim->position, forward(active.aim->orientation), point_->distance);
-    position_ = offset(-point_->u * width_, -point_->v * height(), 0).position;
+    const auto pivot = along(active.aim->position, forward(active.aim->orientation), point_->distance);
+    if (active.optical) {
+        // First move the panel to the current ray before testing the other hand.
+        anchor(pivot);
+        moveHands(input, pivot, down[1 - owner_]);
+    } else {
+        orientation_ = compose(active.aim->orientation, gripOffset_);
+    }
+    anchor(pivot);
 }
 
 } // namespace ptb

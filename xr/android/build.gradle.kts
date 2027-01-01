@@ -9,11 +9,11 @@ android {
     ndkVersion = "27.2.12479018"
 
     defaultConfig {
-        applicationId = "io.github.homer1990.pastthebezel.spatial"
+        applicationId = "io.github.homer1990.pastthebezel.pivot"
         minSdk = 32
         targetSdk = 34
-        versionCode = 4
-        versionName = "0.4"
+        versionCode = 5
+        versionName = "0.5"
         ndk { abiFilters += "arm64-v8a" }
     }
     androidResources { noCompress += "mp4" }
