@@ -18,9 +18,9 @@ The [KWin script](kwin/README.md) moves an already-open floating window between 
 
 ## Headset experiment · OpenXR
 
-The [Android project](xr/README.md#android-card) puts a test card in the headset's own local space. The [Linux viewer](xr/README.md#linux-viewer) uses the same C++ renderer and can request a single window or a new virtual output from the desktop. With a Linux OpenXR runtime such as WiVRn, this gives us a way to try the KWin handoff in VR.
+The [standalone Android app](xr/README.md#android-card) plays a four-second H.264 loop on a local OpenXR panel. A moving dot and frame counter make playback failures visible. The [Linux viewer](xr/README.md#linux-viewer) uses the same C++ renderer and can request a single window or a new virtual output from the desktop. With a Linux OpenXR runtime such as WiVRn, this gives us a way to try the KWin handoff in VR.
 
-The Linux build and simulated frames have been tested. The Android APK build, live desktop portal and headset still need verification. The two programs run independently. Direct window streaming to our own Android app is a future experiment.
+The [Quest debug APK](https://github.com/homer1990/past-the-bezel/actions) and Linux viewer build successfully. Physical headset playback and live desktop capture still need verification. The two programs run independently. Direct window streaming to our own Android app is a future experiment.
 
 ## Browser simulation
 

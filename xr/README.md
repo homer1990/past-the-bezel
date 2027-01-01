@@ -4,10 +4,10 @@ Can an app on the headset keep a window in place while you turn your head? This 
 
 | Build | Where the panel runs | What it can show |
 | --- | --- | --- |
-| [Android card](#android-card) | On the headset, using its own OpenXR runtime | A locally generated card. No PC connection. |
-| [Linux viewer](#linux-viewer) | On a Linux OpenXR runtime, optionally connected to a headset by WiVRn | The same card, a selected window or a virtual output. |
+| [Android card](#android-card) | On the headset, using its own OpenXR runtime | A bundled video with a static fallback. No PC connection. |
+| [Linux viewer](#linux-viewer) | On a Linux OpenXR runtime, optionally connected to a headset by WiVRn | The static card, a selected window or a virtual output. |
 
-**Status.** The Linux viewer builds on Fedora 45. A simulated OpenXR runtime and Mesa software Vulkan were used to check pixel uploads, skipped frames and session loss. The Android entry point was exercised on Linux with stand-ins for JNI and NativeActivity. Android packaging, live portal capture, WiVRn delivery and physical headset behavior remain unverified.
+**Status.** The Linux viewer built on Fedora 45. The [arm64 debug build](https://github.com/homer1990/past-the-bezel/actions/runs/53170664204) passed the Android toolchain, APK signature, library, permission and movie packaging checks. The host simulations used Mesa software Vulkan and stand-ins for OpenXR, Android and the decoder. Physical Quest playback, live portal capture and WiVRn delivery still need verification.
 
 ## What to look for
 
@@ -17,23 +17,42 @@ The 1280 × 720 quad is 1.3 metres wide, 1.5 metres in front of the local origin
 
 ## Android card
 
-This is the first source project for a standalone receiver. Its launcher is configured for Quest 3, arm64. The app builds the card in memory. It uses the Android NDK, Khronos OpenXR loader and Vulkan. It requests no network permission. It has no Qt, GStreamer, WiVRn or desktop dependency. The first build needs access to Gradle dependencies unless they are cached.
+**Past the Bezel · Motion** runs locally on Quest 3. It first submits a static card through Vulkan. Once the panel is visible, the app asks the Android decoder to play a [four-second clip](android/src/main/assets/motion.mp4) directly into an OpenXR Surface. The app requests no network permission. It runs without a PC, WiVRn or desktop sharing.
 
-Use JDK 17 and Gradle 8.9 with Android SDK Platform 34, Build Tools 34.0.0, NDK 27.2.12479018 and Android SDK CMake 3.22.1. Set `ANDROID_HOME` to the SDK location, or open [android](android) in Android Studio. From the repository root with Gradle on PATH, run
+### Try it on the headset
 
-```sh
-gradle -p xr/android assembleDebug
-```
+1. Download the `ptb-quest-debug` artifact from a successful [Quest debug APK run](https://github.com/homer1990/past-the-bezel/actions). GitHub requires sign-in for artifact downloads. Artifacts expire after seven days. Extract the ZIP and open a terminal in the extracted directory.
+2. On Fedora, run `sha256sum -c ptb-quest-debug.apk.sha256`. With one already authorized headset connected through ADB, run `adb install ptb-quest-debug.apk`. Each clean CI runner generates its own debug signing key. An older installation signed with another key can prevent an update.
+3. Launch **Past the Bezel · Motion** from the headset's Unknown Sources list. Check the left and right markers, then slowly turn your head and look back.
+4. Watch two full laps. The coral dot should move clockwise and cross the top as the frame counter rolls from 120 to 001. Pause and resume the app. A new visible session should start a fresh decoder. If the runtime ends the session, relaunch the app.
 
-Look for the debug APK under `xr/android/build/outputs/apk/debug/`. This is a development build. No store submission, installation or pairing is automatic.
-
-Launch **Past the Bezel · Card** on the headset. Check the pattern, pause and resume the app, then close and reopen it. The app also logs whether the runtime advertises `XR_KHR_android_surface_swapchain`. On an already authorized debugging connection, the relevant lines can be read with
+If the arrow stays still **and there is no moving dot or counter**, the static fallback is showing. Capture the reason on an authorized debugging connection.
 
 ```sh
 adb logcat -d -s PastTheBezel
 ```
 
-An available extension means we can try a decoder surface. It doesn't establish that a specific codec or stream works.
+| Log message | What it tells us |
+| --- | --- |
+| First H.264 frame released to the OpenXR surface | The decoder handed a frame to the surface. Check both eyes for actual playback. |
+| Static card fallback | The following text identifies the failed step. Examples include an unavailable extension, codec setup failure or a three-second stall. |
+| An error before the card appears | Check the OpenXR loader, Vulkan support and runtime session. |
+
+A frozen frame with a counter is different from the plain static card. Record the visible frame number and the last app log line. Keep device identifiers and unrelated logs private.
+
+### Build and test
+
+For a local APK, use JDK 17, Gradle 8.9, Android SDK Platform 34, Build Tools 34.0.0, NDK 27.2.12479018 and Android SDK CMake 3.22.1. Set `ANDROID_HOME` to the SDK location, or open [android](android) in Android Studio. The first build needs access to Gradle dependencies unless they are cached. Run from the repository root.
+
+```sh
+gradle -p xr/android assembleDebug
+```
+
+The development APK goes under `xr/android/build/outputs/apk/debug/`. The [branch workflow](../.github/workflows/quest-debug.yml) builds this target when the Android project, panel, CMake configuration or workflow changes. It checks that the packaged movie is uncompressed so the extractor can open a file descriptor. It never deploys the app.
+
+To check the asset on Linux, run `python3 tests/xr-motion.py` with FFmpeg and ffprobe on PATH. The test decodes all 120 frames, checks the timestamps and follows the marker. To regenerate the clip, run `python3 tools/make-motion.py` with Pycairo, DejaVu Sans Mono and FFmpeg with libx264. The generated clip already lives in the repository.
+
+The [decoder](android/clip.cpp) uses [MediaCodec](https://developer.android.com/ndk/reference/group/media) with an [Android Surface swapchain](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrCreateSwapchainAndroidSurfaceKHR.html). The runtime owns the video images. The separate Vulkan swapchain retains the original card while the decoder starts. Losing Android or OpenXR visibility stops playback. The app releases the decoder and native window before closing the surface and ending the session.
 
 ## Linux viewer
 
@@ -85,9 +104,7 @@ The viewer ends on a portal close, capture error, end of stream or reported Open
 
 ## Next Android experiment
 
-First decode a bundled, moving clip on the headset. Try [MediaCodec](https://developer.android.com/reference/android/media/MediaCodec) with an [OpenXR Android Surface swapchain](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrCreateSwapchainAndroidSurfaceKHR.html) when available. That path needs a separate image producer because the decoder owns the surface. Keep the CPU upload path for the card.
-
-Then send one encoded window from a paired Linux host to the headset. Keep the window's pose, head tracking and compositing local. Keep application state and capture permission on the host. Require a first-frame acknowledgement before committing a handoff. On host loss, cover the image immediately and expire the grey placeholder as described in the [station lifecycle](../docs/design.md#station-lifecycle). The two builds here do not yet talk to one another.
+Confirm local playback on a Quest 3. Then send one encoded window from a paired Linux host to the headset. Keep the window's pose, head tracking and compositing local. Keep application state and capture permission on the host. Require a first-frame acknowledgement before committing a handoff. On host loss, cover the image immediately and expire the grey placeholder as described in the [station lifecycle](../docs/design.md#station-lifecycle). The two builds here do not yet talk to one another.
 
 ### References
 
