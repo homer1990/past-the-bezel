@@ -1,6 +1,6 @@
 # A window, two rooms and a lost connection
 
-This is a proposal. The [KWin prototype](../kwin/README.md) explores placement and recovery on one desktop. The [browser simulation](../demo/index.html) models an acknowledgement from a remote viewer. The proposed network and XR components are still open design questions.
+This is a proposal. The [KWin prototype](../kwin/README.md) explores placement and recovery on one desktop. The [browser simulation](../demo/index.html) models an acknowledgement from a remote viewer. The [OpenXR experiment](../xr/README.md) shares one renderer between two separate programs. A network protocol for our own receiver is still an open question.
 
 ## What moves?
 
@@ -37,7 +37,7 @@ A station may present windows, run applications, or do both. Its connection stat
 
 If only a receiving display disconnects, recover the live window locally as soon as possible. A reconnect makes the display available again without sending windows back to it. When the application host disappears, mask the last frame. In the simulation, a quick return of the same host restores the note in place if its display is still available. After expiry, the note reopens at the desk. A real network client must confirm the same authenticated session, window identity and permissions before revealing any content. It must discard stale acknowledgements and never replay buffered input.
 
-KWin uses output add/remove events. The browser uses explicit disconnect buttons and an elapsed-time clock. Neither currently detects network outages. A future transport must decide when a silent connection counts as lost. That detection delay is separate from the time an offline entry remains visible.
+KWin uses output add/remove events. The browser uses explicit disconnect buttons and an elapsed-time clock. The OpenXR viewer reacts to session events. None of these experiments can reliably detect a silent network outage. A future transport must decide when a silent connection counts as lost. That detection delay is separate from the time an offline entry remains visible.
 
 ## Where is the monitor?
 
