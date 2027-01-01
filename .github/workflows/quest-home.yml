@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: MPL-2.0
+name: Quest Home window probe
+
+on:
+  push:
+    branches: [experiment/openxr-panel]
+    paths:
+      - xr/home-probe/**
+      - .github/workflows/quest-home.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Check the published Meta VR OS Java SDK surface
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --retry 3 -fsSL -o jsdk.aar \
+            https://repo.maven.apache.org/maven2/com/meta/metavr/metavr-os-jsdk/207/metavr-os-jsdk-207.aar
+          unzip -p jsdk.aar classes.jar > jsdk.jar
+          jar tf jsdk.jar | grep -E '^metavr/(app|graphics|os)/' | sort
+          jar tf jsdk.jar | grep -E '(VolumetricWindow|ActivityExt|Pose|Vector[34]f|Extent3f|Build\$Version).*class$' \
+            | sed -e 's/\.class$//' -e 's|/|.|g' | xargs -r javap -public -classpath jsdk.jar
