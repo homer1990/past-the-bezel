@@ -1,14 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: MPL-2.0 -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:metavr="http://schemas.meta.com/metavr-sdk">
+    <metavr:uses-metavr-sdk metavr:minSdkVersion="69" metavr:targetSdkVersion="207" />
+    <uses-permission android:name="horizonos.permission.MANAGE_APP_VOLUMETRIC_WINDOWS" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
-    <application android:label="Past the Bezel · Trio" android:allowBackup="false"
+    <application android:label="Past the Bezel · Hinge" android:allowBackup="false"
         android:hardwareAccelerated="true" android:theme="@android:style/Theme.Material.NoActionBar">
         <activity android:name=".PanelActivity$A" android:exported="true"
             android:resizeableActivity="true" android:launchMode="standard"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode">
-            <layout android:defaultWidth="680dp" android:defaultHeight="460dp"
-                android:minWidth="320dp" android:minHeight="300dp" />
+            <layout android:defaultWidth="768dp" android:defaultHeight="608dp"
+                android:minWidth="320dp" android:minHeight="500dp" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -17,19 +20,19 @@
         </activity>
         <activity android:name=".PanelActivity$B" android:exported="false"
             android:resizeableActivity="true" android:launchMode="standard"
-            android:taskAffinity="io.github.homer1990.pastthebezel.trio.b"
-            android:label="Trio · B"
+            android:taskAffinity="io.github.homer1990.pastthebezel.hinge.b"
+            android:label="Hinge · B"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode">
-            <layout android:defaultWidth="680dp" android:defaultHeight="460dp"
-                android:minWidth="320dp" android:minHeight="300dp" />
+            <layout android:defaultWidth="768dp" android:defaultHeight="608dp"
+                android:minWidth="320dp" android:minHeight="500dp" />
         </activity>
         <activity android:name=".PanelActivity$C" android:exported="false"
             android:resizeableActivity="true" android:launchMode="standard"
-            android:taskAffinity="io.github.homer1990.pastthebezel.trio.c"
-            android:label="Trio · C"
+            android:taskAffinity="io.github.homer1990.pastthebezel.hinge.c"
+            android:label="Hinge · C"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode">
-            <layout android:defaultWidth="680dp" android:defaultHeight="460dp"
-                android:minWidth="320dp" android:minHeight="300dp" />
+            <layout android:defaultWidth="768dp" android:defaultHeight="608dp"
+                android:minWidth="320dp" android:minHeight="500dp" />
         </activity>
     </application>
 </manifest>

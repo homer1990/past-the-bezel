@@ -18,8 +18,10 @@ import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.View;
 import android.view.WindowInsets;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -43,6 +45,9 @@ public abstract class PanelActivity extends Activity implements PanelBoard.Panel
     private final Slot slot;
     private final Button[] buttons = new Button[Slot.values().length];
     private TextView status;
+    private AnglePanel anglePanel;
+    private LinearLayout home;
+    private FrameLayout pages;
     private int selection;
     private Slot waiting;
 
@@ -59,12 +64,13 @@ public abstract class PanelActivity extends Activity implements PanelBoard.Panel
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         int color = ACCENTS[slot.ordinal()];
-        setTitle("Trio · " + slot);
+        setTitle("Hinge · " + slot);
         getWindow().setDecorFitsSystemWindows(false);
-        LinearLayout root = new LinearLayout(this);
+        pages = new FrameLayout(this);
+        LinearLayout root = home = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(NAVY);
-        root.setOnApplyWindowInsetsListener((view, insets) -> {
+        pages.setBackgroundColor(NAVY);
+        pages.setOnApplyWindowInsetsListener((view, insets) -> {
             Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
             return insets;
@@ -72,9 +78,15 @@ public abstract class PanelActivity extends Activity implements PanelBoard.Panel
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(16), 0, dp(16), 0);
-        header.addView(text("TRIO   /   " + slot, color), weight(WRAP_CONTENT, 0));
+        header.addView(text("HINGE  /  " + slot, color), weight(WRAP_CONTENT, 0));
         header.addView(text("TASK " + getTaskId(), LIGHT));
-        root.addView(header, MATCH_PARENT, dp(44));
+        if (slot == Slot.A) {
+            Button open = AnglePanel.button(this, "Angle pad", v -> openPad());
+            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(dp(104), dp(48));
+            size.setMarginStart(dp(8));
+            header.addView(open, size);
+        }
+        root.addView(header, MATCH_PARENT, dp(60));
 
         LinearLayout.LayoutParams area = new LinearLayout.LayoutParams(MATCH_PARENT, 0, 1);
         area.setMargins(dp(12), 0, dp(12), 0);
@@ -105,7 +117,30 @@ public abstract class PanelActivity extends Activity implements PanelBoard.Panel
             buttons[target.ordinal()] = button;
         }
         root.addView(controls, MATCH_PARENT, WRAP_CONTENT);
-        setContentView(root);
+        pages.addView(home, MATCH_PARENT, MATCH_PARENT);
+        setContentView(pages);
+    }
+
+    private void openPad() {
+        if (anglePanel == null) {
+            anglePanel = new AnglePanel(this, this::closePad);
+            pages.addView(anglePanel, MATCH_PARENT, MATCH_PARENT);
+        }
+        home.setVisibility(View.GONE);
+        anglePanel.setVisibility(View.VISIBLE);
+        anglePanel.open();
+    }
+
+    private void closePad() {
+        anglePanel.close();
+        anglePanel.setVisibility(View.GONE);
+        home.setVisibility(View.VISIBLE);
+        refresh();
+    }
+
+    @Override protected void onDestroy() {
+        if (anglePanel != null) anglePanel.close();
+        super.onDestroy();
     }
 
     @Override protected void onStart() {
@@ -131,7 +166,8 @@ public abstract class PanelActivity extends Activity implements PanelBoard.Panel
         }
         status.setText(BOARD.sharesTask(slot) || !isTaskRoot()
                 ? "Shared task detected. Check the task numbers."
-                : "Grab the white edge to move this panel.");
+                : slot == Slot.A ? "Home moves this panel. Angle pad opens a linked display."
+                : "Move by the white edge. Resize at a corner.");
     }
 
     private void select(Slot target) {
@@ -190,6 +226,8 @@ public abstract class PanelActivity extends Activity implements PanelBoard.Panel
         view.setText(value);
         view.setTextSize(16);
         view.setTextColor(color);
+        view.setSingleLine();
+        view.setAutoSizeTextTypeUniformWithConfiguration(11, 16, 1, TypedValue.COMPLEX_UNIT_SP);
         view.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         return view;
     }

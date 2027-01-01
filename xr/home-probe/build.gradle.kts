@@ -6,6 +6,7 @@ plugins {
 android {
     namespace = "io.github.homer1990.pastthebezel.home"
     compileSdk = 35
+    sourceSets.getByName("main").java.srcDir("../home-shared/src/main/java")
     ndkVersion = "27.2.12479018"
 
     defaultConfig {

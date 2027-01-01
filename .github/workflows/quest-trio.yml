@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: MPL-2.0
-name: Quest Trio panels
+name: Quest Hinge panels
 
 on:
   push:
     branches: [experiment/openxr-panel]
     paths:
       - xr/home-panels/**
+      - xr/home-shared/**
       - '!xr/home-panels/**/*.md'
       - .github/workflows/quest-trio.yml
 
@@ -30,37 +31,44 @@ jobs:
         with:
           gradle-version: '8.13'
           cache-disabled: true
-      - name: Test independent task state and recovery
+      - name: Test window tasks, grip interactions and pivot geometry
         run: |
           javac --release 17 -d "$RUNNER_TEMP/trio" \
-            xr/home-panels/src/main/java/io/github/homer1990/pastthebezel/trio/PanelBoard.java xr/home-panels/tests/PanelBoardTest.java
-          java -cp "$RUNNER_TEMP/trio" io.github.homer1990.pastthebezel.trio.PanelBoardTest
-      - name: Build Trio
+            xr/home-panels/src/main/java/io/github/homer1990/pastthebezel/trio/{PanelBoard,Grip,Orientation}.java xr/home-panels/tests/*.java
+          for test in PanelBoardTest GripTest OrientationTest; do
+            java -ea -cp "$RUNNER_TEMP/trio" io.github.homer1990.pastthebezel.trio."$test"
+          done
+      - name: Build Hinge
         run: gradle --no-daemon -p xr/home-panels assembleDebug
-      - name: Check the package, three Home activities and absence of XR or window permissions
+      - name: Verify the signature, three independent activities and app-scoped window permission
         run: |
           mkdir -p out
-          cp xr/home-panels/build/outputs/apk/debug/*.apk out/ptb-quest-trio.apk
+          cp xr/home-panels/build/outputs/apk/debug/*.apk out/ptb-quest-hinge.apk
           cd out
-          apk=ptb-quest-trio.apk
+          apk=ptb-quest-hinge.apk
           tools="$ANDROID_HOME/build-tools/35.0.0"
           "$tools/apksigner" verify --verbose "$apk"
           "$tools/aapt" dump badging "$apk" > ../badging.txt
-          grep -F "package: name='io.github.homer1990.pastthebezel.trio'" ../badging.txt
+          grep -F "package: name='io.github.homer1990.pastthebezel.hinge'" ../badging.txt
           grep -F "launchable-activity: name='io.github.homer1990.pastthebezel.trio.PanelActivity\$A'" ../badging.txt
           "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > ../manifest.txt
           grep -F 'com.oculus.intent.category.2D' ../manifest.txt
           for letter in A B C; do
             grep -F "io.github.homer1990.pastthebezel.trio.PanelActivity\$$letter" ../manifest.txt
           done
-          if grep -Eq 'uses-permission|com.oculus.intent.category.VR|IMMERSIVE_HMD|uses-metavr-sdk' ../manifest.txt; then exit 1; fi
+          grep -F 'uses-metavr-sdk' ../manifest.txt
+          if grep -Eq 'com.oculus.intent.category.VR|IMMERSIVE_HMD' ../manifest.txt; then exit 1; fi
+          "$tools/aapt" dump permissions "$apk" > ../permissions.txt
+          grep -F 'horizonos.permission.MANAGE_APP_VOLUMETRIC_WINDOWS' ../permissions.txt
+          test "$(grep -c 'uses-permission:' ../permissions.txt)" = 1
           unzip -t "$apk" classes.dex
           unzip -p "$apk" classes.dex > ../classes.dex
-          if grep -aqE 'VolumetricWindowManager|setParentWindowToken|Lmetavr/|org/khronos/openxr' ../classes.dex; then exit 1; fi
+          grep -aq 'setRequestedPose' ../classes.dex
+          if grep -aq 'org/khronos/openxr' ../classes.dex; then exit 1; fi
           sha256sum "$apk" | tee "$apk.sha256"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: ptb-quest-trio
+          name: ptb-quest-hinge
           path: out/
           if-no-files-found: error
           retention-days: 7

@@ -6,10 +6,10 @@
 package io.github.homer1990.pastthebezel.home;
 
 /** Keep the Android wrapper and the underlying reason visible on the headset. */
-final class FailureText {
+public final class FailureText {
     private FailureText() {}
 
-    static String describe(Throwable error) {
+    public static String describe(Throwable error) {
         StringBuilder text = new StringBuilder();
         // Remote exceptions can include a multiline stack trace. Keep the report concise.
         for (int i = 0; error != null && i < 6; ++i, error = error.getCause()) {

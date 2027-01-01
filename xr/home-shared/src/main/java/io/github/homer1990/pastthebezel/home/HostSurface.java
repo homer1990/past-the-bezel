@@ -18,12 +18,12 @@ import android.view.ViewGroup;
 import android.window.InputTransferToken;
 
 /** Even a display-only card needs a host input token when setView creates its input channel. */
-final class HostSurface {
+public final class HostSurface {
     private static final Object TOKEN_VIEW = new Object();
 
     private HostSurface() {}
 
-    static SurfaceControlViewHost create(Activity activity) {
+    public static SurfaceControlViewHost create(Activity activity) {
         View decor = activity.getWindow().getDecorView();
         if (!decor.isAttachedToWindow())
             throw new IllegalStateException("Activity window is not attached");

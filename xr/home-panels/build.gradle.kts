@@ -6,17 +6,23 @@ plugins {
 android {
     namespace = "io.github.homer1990.pastthebezel.trio"
     compileSdk = 35
+    sourceSets.getByName("main").java.srcDir("../home-shared/src/main/java")
 
     defaultConfig {
-        applicationId = "io.github.homer1990.pastthebezel.trio"
+        applicationId = "io.github.homer1990.pastthebezel.hinge"
         minSdk = 32
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.8"
+        versionCode = 9
+        versionName = "0.9"
     }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+}
+
+dependencies {
+    // The optional linked display uses the SDK supplied by Horizon OS.
+    compileOnly("com.meta.metavr:metavr-os-jsdk:207")
 }

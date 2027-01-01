@@ -6,6 +6,7 @@ on:
     branches: [experiment/openxr-panel]
     paths:
       - xr/home-probe/**
+      - xr/home-shared/**
       - '!xr/home-probe/**/*.md'
       - .github/workflows/quest-home.yml
 
@@ -33,7 +34,8 @@ jobs:
       - name: Check orientation, spacing and reversal in all placement modes
         run: |
           javac --release 17 -d "$RUNNER_TEMP/trials" \
-            xr/home-probe/src/main/java/io/github/homer1990/pastthebezel/home/{Trial,FailureText}.java \
+            xr/home-probe/src/main/java/io/github/homer1990/pastthebezel/home/Trial.java \
+            xr/home-shared/src/main/java/io/github/homer1990/pastthebezel/home/FailureText.java \
             xr/home-probe/tests/{TrialTest,FailureTextTest}.java
           java -cp "$RUNNER_TEMP/trials" io.github.homer1990.pastthebezel.home.TrialTest
           java -cp "$RUNNER_TEMP/trials" io.github.homer1990.pastthebezel.home.FailureTextTest
