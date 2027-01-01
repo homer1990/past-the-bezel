@@ -5,6 +5,11 @@
 
 #include "panel.hpp"
 #include "vulkan.hpp"
+#ifdef XR_USE_PLATFORM_ANDROID
+#include "controls.hpp"
+#include "hints.hpp"
+#include <android/log.h>
+#endif
 
 #include <algorithm>
 #include <cstring>
@@ -42,14 +47,28 @@ struct Panel::Impl {
     bool hasImage = false;
     bool stopping = false;
 #ifdef XR_USE_PLATFORM_ANDROID
+    std::optional<detail::Controls> controls;
+    Placement placement;
+    bool focused = false;
+    bool resumed = true;
     bool visible = false;
+    XrSwapchain hints{};
+    std::vector<XrSwapchainImageVulkan2KHR> hintImages;
+    void readControls(const XrFrameState& frame);
+    void openControls(XrSystemId system);
+    void dropHints() {
+        if (hints) xrDestroySwapchain(hints);
+        hints = XR_NULL_HANDLE;
+        hintImages.clear();
+    }
     bool surfaceSupported = false;
     XrSwapchain surfaceSwapchain{};
 #endif
 
     void open(XrInstanceCreateInfo& info);
-    void createSwapchain();
-    void transfer(std::span<const std::uint8_t> rgba);
+    void createSwapchain(XrSwapchain& chain, std::vector<XrSwapchainImageVulkan2KHR>& buffers);
+    void transfer(XrSwapchain chain, const std::vector<XrSwapchainImageVulkan2KHR>& buffers,
+                  std::span<const std::uint8_t> rgba);
     bool frame(std::span<const std::uint8_t> rgba, XrSwapchain target);
     ~Impl() {
         graphics.drain();
@@ -57,6 +76,8 @@ struct Panel::Impl {
         // race a decoder still writing into an Android Surface.
         if (stopping) xrEndSession(session);
 #ifdef XR_USE_PLATFORM_ANDROID
+        controls.reset();
+        dropHints();
         if (surfaceSwapchain) xrDestroySwapchain(surfaceSwapchain);
 #endif
         if (swapchain) xrDestroySwapchain(swapchain);
@@ -101,6 +122,46 @@ Panel::Panel(void* vm, void* activity) : impl(std::make_unique<Impl>()) {
     info.enabledExtensionCount = impl->surfaceSupported ? 3 : 2;
     info.enabledExtensionNames = extensions;
     impl->open(info);
+}
+
+void Panel::setResumed(bool resumed) {
+    impl->resumed = resumed;
+    if (!resumed) impl->placement.cancelGrab();
+}
+
+bool Panel::paused() const {
+    return impl->placement.paused();
+}
+
+void Panel::Impl::openControls(XrSystemId system) {
+    // An unsupported controller profile must leave the video viewer usable.
+    try {
+        controls.emplace().open(instance, session);
+    } catch (const std::exception& error) {
+        controls.reset();
+        __android_log_print(ANDROID_LOG_WARN, "PastTheBezel", "Controls unavailable: %s", error.what());
+        return;
+    }
+    XrSystemProperties props{XR_TYPE_SYSTEM_PROPERTIES};
+    if (xrGetSystemProperties(instance, system, &props) != XR_SUCCESS ||
+        props.graphicsProperties.maxLayerCount < 3) return;
+    try {
+        createSwapchain(hints, hintImages);
+    } catch (const std::exception& error) {
+        dropHints();
+        __android_log_print(ANDROID_LOG_WARN, "PastTheBezel", "Hints unavailable: %s", error.what());
+    }
+}
+
+void Panel::Impl::readControls(const XrFrameState& frame) {
+    // A skipped render frame is still a valid input frame while focused.
+    if (controls && resumed && focused) {
+        if (auto input = controls->read(session, local, frame.predictedDisplayTime)) {
+            placement.update(*input, static_cast<float>(frame.predictedDisplayPeriod) * 1e-9f);
+            return;
+        }
+    }
+    placement.cancelGrab();
 }
 
 bool Panel::visible() const {
@@ -178,10 +239,7 @@ void Panel::Impl::open(XrInstanceCreateInfo& info) {
     spaceInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
     spaceInfo.poseInReferenceSpace.orientation.w = 1;
     check(xrCreateReferenceSpace(session, &spaceInfo, &local), "Create local space");
-    createSwapchain();
-}
 
-void Panel::Impl::createSwapchain() {
     const auto formats = enumerate([&](auto n, auto* count, std::int64_t* out) {
         return xrEnumerateSwapchainFormats(session, n, count, out);
     }, std::int64_t{}, "swapchain formats");
@@ -193,15 +251,22 @@ void Panel::Impl::createSwapchain() {
     }
     if (format == VK_FORMAT_UNDEFINED) throw std::runtime_error("No RGBA or BGRA sRGB swapchain");
 
+    createSwapchain(swapchain, images);
+#ifdef XR_USE_PLATFORM_ANDROID
+    openControls(system);
+#endif
+}
+
+void Panel::Impl::createSwapchain(XrSwapchain& chain, std::vector<XrSwapchainImageVulkan2KHR>& buffers) {
     XrSwapchainCreateInfo info{XR_TYPE_SWAPCHAIN_CREATE_INFO};
     info.usageFlags = XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT | XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
     info.format = format;
     info.sampleCount = info.faceCount = info.arraySize = info.mipCount = 1;
     info.width = width;
     info.height = height;
-    check(xrCreateSwapchain(session, &info, &swapchain), "Create panel swapchain");
-    images = enumerate([&](auto n, auto* count, XrSwapchainImageVulkan2KHR* out) {
-        return xrEnumerateSwapchainImages(swapchain, n, count,
+    check(xrCreateSwapchain(session, &info, &chain), "Create panel swapchain");
+    buffers = enumerate([&](auto n, auto* count, XrSwapchainImageVulkan2KHR* out) {
+        return xrEnumerateSwapchainImages(chain, n, count,
                                           reinterpret_cast<XrSwapchainImageBaseHeader*>(out));
     }, XrSwapchainImageVulkan2KHR{XR_TYPE_SWAPCHAIN_IMAGE_VULKAN2_KHR}, "swapchain images");
 }
@@ -218,6 +283,8 @@ Panel::State Panel::poll() {
         const auto& change = reinterpret_cast<const XrEventDataSessionStateChanged&>(event);
         if (change.session != p.session) continue;
 #ifdef XR_USE_PLATFORM_ANDROID
+        p.focused = change.state == XR_SESSION_STATE_FOCUSED;
+        if (!p.focused) p.placement.cancelGrab();
         p.visible = change.state == XR_SESSION_STATE_VISIBLE || change.state == XR_SESSION_STATE_FOCUSED;
 #endif
         switch (change.state) {
@@ -243,17 +310,17 @@ Panel::State Panel::poll() {
     return p.state;
 }
 
-void Panel::Impl::transfer(std::span<const std::uint8_t> rgba) {
+void Panel::Impl::transfer(XrSwapchain chain, const std::vector<XrSwapchainImageVulkan2KHR>& buffers,
+                           std::span<const std::uint8_t> rgba) {
     std::uint32_t index{};
     XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-    check(xrAcquireSwapchainImage(swapchain, &acquire, &index), "Acquire panel image");
+    check(xrAcquireSwapchainImage(chain, &acquire, &index), "Acquire panel image");
     XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
     wait.timeout = XR_INFINITE_DURATION;
-    check(xrWaitSwapchainImage(swapchain, &wait), "Wait for panel image");
-    graphics.upload(images.at(index).image, format, rgba);
+    check(xrWaitSwapchainImage(chain, &wait), "Wait for panel image");
+    graphics.upload(buffers.at(index).image, format, rgba);
     XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-    check(xrReleaseSwapchainImage(swapchain, &release), "Release panel image");
-    hasImage = true;
+    check(xrReleaseSwapchainImage(chain, &release), "Release panel image");
 }
 
 bool Panel::present(std::span<const std::uint8_t> rgba) {
@@ -270,22 +337,67 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
     check(xrBeginFrame(session, &begin), "Begin frame");
 
     const bool upload = frame.shouldRender && !rgba.empty();
-    if (upload) transfer(rgba);
+    if (upload) {
+        transfer(swapchain, images, rgba);
+        hasImage = true;
+    }
+
     XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
     quad.space = local;
     quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
     quad.subImage.swapchain = target;
     quad.subImage.imageRect.extent = {width, height};
+#ifdef XR_USE_PLATFORM_ANDROID
+    readControls(frame);
+    quad.pose = placement.pose();
+    quad.size = {placement.width(), placement.height()};
+    XrCompositionLayerQuad strip{}, pointer{};
+#else
     quad.pose.orientation.w = 1;
     quad.pose.position.z = -1.5f;
     quad.size = {1.3f, 1.3f * height / width};
-    const auto* layer = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quad);
+#endif
+
     XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
     end.displayTime = frame.predictedDisplayTime;
     end.environmentBlendMode = opaque;
+    const XrCompositionLayerBaseHeader* layers[3]{};
+    auto add = [&](const XrCompositionLayerQuad& item) {
+        layers[end.layerCount++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&item);
+    };
     if (frame.shouldRender && (target != swapchain || hasImage)) {
-        end.layerCount = 1;
-        end.layers = &layer;
+        add(quad);
+        end.layers = layers;
+#ifdef XR_USE_PLATFORM_ANDROID
+        if (hints && !hintImages.empty()) {
+            try {
+                transfer(hints, hintImages, hintAtlas());
+                hintImages.clear(); // Keep using the last released image.
+            } catch (const std::exception& error) {
+                dropHints();
+                __android_log_print(ANDROID_LOG_WARN, "PastTheBezel", "Hints unavailable: %s", error.what());
+            }
+        }
+        if (hints && resumed && focused) {
+            strip = quad;
+            strip.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT |
+                               XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
+            strip.subImage.swapchain = hints;
+            strip.subImage.imageRect = {{0, placement.paused() ? 96 : 0}, {1280, 96}};
+            strip.size = {placement.width(), placement.width() * 96 / 1280};
+            strip.pose = placement.offset(0, -0.5f * (placement.height() + strip.size.height)
+                                             - 0.015f * placement.width(), 0);
+            add(strip);
+            if (const auto cursor = placement.cursor()) {
+                pointer = strip;
+                pointer.pose = *cursor;
+                pointer.subImage.imageRect = {{placement.grabbed() ? 64 : 0, 192}, {64, 64}};
+                const float size = placement.width() * 0.035f;
+                pointer.size = {size, size};
+                add(pointer);
+            }
+        }
+#endif
     }
     check(xrEndFrame(session, &end), "Present panel");
     return upload;

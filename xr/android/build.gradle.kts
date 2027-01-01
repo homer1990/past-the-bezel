@@ -9,10 +9,11 @@ android {
     ndkVersion = "27.2.12479018"
 
     defaultConfig {
+        applicationId = "io.github.homer1990.pastthebezel.controls"
         minSdk = 32
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.2"
+        versionCode = 3
+        versionName = "0.3"
         ndk { abiFilters += "arm64-v8a" }
     }
     androidResources { noCompress += "mp4" }

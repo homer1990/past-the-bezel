@@ -40,6 +40,10 @@ public:
                 if (!window_ || env_->ExceptionCheck()) throw std::runtime_error("Cannot open native video window");
                 clip_.emplace(app->activity->assetManager, window_);
             }
+            if (ready_ && panel_.paused()) {
+                clip_->pause();
+                return true; // Keep submitting the last surface image.
+            }
             if (clip_->tick() && !ready_) {
                 __android_log_print(ANDROID_LOG_INFO, tag, "First H.264 frame released to the OpenXR surface");
                 ready_ = true;
@@ -92,6 +96,7 @@ void showPanel(android_app* app, JNIEnv* env) {
     while (!app->destroyRequested) {
         receiveEvent(app, delay);
         if (app->destroyRequested) return;
+        panel.setResumed(app->activityState == APP_CMD_RESUME && app->window);
         switch (panel.poll()) {
         case ptb::Panel::State::finished:
             return;

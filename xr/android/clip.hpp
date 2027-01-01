@@ -24,6 +24,8 @@ public:
 
     // Called on the XR thread. True only when a new image was released to the surface.
     bool tick();
+    // Hold the last output and restart the watchdog and pacing on resume.
+    void pause() { nextFrame_ = deadline_ = {}; }
 
 private:
     void feed();

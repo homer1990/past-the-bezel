@@ -24,6 +24,8 @@ public:
     // The producer must stop before closeSurface() or panel destruction.
     // The returned Android Surface belongs to the runtime.
     bool visible() const;
+    void setResumed(bool resumed);
+    bool paused() const;
     void* openSurface();
     void closeSurface() noexcept;
     void presentSurface();

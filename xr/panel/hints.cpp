@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+#include "hints.hpp"
+#include "panel.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <initializer_list>
+#include <string_view>
+#include <utility>
+
+namespace ptb {
+namespace {
+using Color = std::array<std::uint8_t, 3>;
+constexpr Color ink{13, 23, 38}, paper{235, 244, 249}, mint{88, 229, 193};
+constexpr Color coral{255, 118, 94}, edge{59, 85, 109};
+
+struct Point { float x, y; };
+
+struct Atlas {
+    std::vector<std::uint8_t> pixels;
+
+    // Cover a one-pixel fringe at each edge. Keep RGB unassociated with alpha
+    // so the same reticles work over both light and dark imagery.
+    void paint(float left, float top, float right, float bottom, Color color, auto distance) {
+        const int x0 = std::max(0, int(left) - 1), y0 = std::max(0, int(top) - 1);
+        const int x1 = std::min(Panel::width, int(right) + 2);
+        const int y1 = std::min(Panel::height, int(bottom) + 2);
+        for (int y = y0; y < y1; ++y) {
+            for (int x = x0; x < x1; ++x) {
+                const float d = distance(float(x) + 0.5f, float(y) + 0.5f);
+                const float a = std::clamp(0.5f - d, 0.f, 1.f);
+                if (a == 0) continue;
+                auto* p = pixels.data() + (y * Panel::width + x) * 4;
+                const float b = (1 - a) * p[3] / 255;
+                for (std::size_t i = 0; i < color.size(); ++i)
+                    p[i] = std::uint8_t((a * color[i] + b * p[i]) / (a + b) + 0.5f);
+                p[3] = std::uint8_t((a + b) * 255 + 0.5f);
+            }
+        }
+    }
+
+    void box(float x, float y, float w, float h, float radius, Color color) {
+        paint(x, y, x + w, y + h, color, [=](float u, float v) {
+            const float dx = std::max(std::abs(u - x - w/2) - w/2 + radius, 0.f);
+            const float dy = std::max(std::abs(v - y - h/2) - h/2 + radius, 0.f);
+            return std::sqrt(dx*dx + dy*dy) - radius;
+        });
+    }
+
+    void line(Point a, Point b, float radius, Color color) {
+        const float dx = b.x - a.x, dy = b.y - a.y;
+        paint(std::min(a.x, b.x) - radius, std::min(a.y, b.y) - radius,
+              std::max(a.x, b.x) + radius, std::max(a.y, b.y) + radius, color,
+              [=](float u, float v) {
+                  u -= a.x;
+                  v -= a.y;
+                  const float t = std::clamp((u*dx + v*dy) / (dx*dx + dy*dy), 0.f, 1.f);
+                  u -= t * dx;
+                  v -= t * dy;
+                  return std::sqrt(u*u + v*v) - radius;
+              });
+    }
+
+    // Original single-stroke capitals on an 8 × 12 grid. Keep the controller
+    // labels legible without shipping a font or relying on a platform renderer.
+    void text(float x, float y, std::string_view word, bool key = false) {
+        const float sx = key ? 1.55f : 1.8f, sy = key ? 1.75f : 2.f;
+        auto stroke = [&](std::initializer_list<Point> path) {
+            auto at = [&](Point p) { return Point{x + sx*p.x, y + sy*(p.y - 6)}; };
+            for (auto it = path.begin() + 1; it != path.end(); ++it)
+                line(at(it[-1]), at(*it), key ? 2.f : 2.2f, key ? ink : paper);
+        };
+        for (const char c : word) {
+            switch (c) {
+            case 'A': stroke({{0,12},{4,0},{8,12}}); stroke({{2,8},{6,8}}); break;
+            case 'B': stroke({{0,12},{0,0},{6,0},{8,2},{8,4},{6,6},{0,6}});
+                      stroke({{6,6},{8,8},{8,10},{6,12},{0,12}}); break;
+            case 'C': stroke({{8,1},{6,0},{2,0},{0,2},{0,10},{2,12},{6,12},{8,11}}); break;
+            case 'D': stroke({{0,0},{5,0},{8,3},{8,9},{5,12},{0,12},{0,0}}); break;
+            case 'E': stroke({{8,0},{0,0},{0,12},{8,12}}); stroke({{0,6},{6,6}}); break;
+            case 'G': stroke({{8,1},{6,0},{2,0},{0,2},{0,10},{2,12},{8,12},{8,6},{5,6}}); break;
+            case 'H': stroke({{0,0},{0,12}}); stroke({{0,6},{8,6}}); stroke({{8,0},{8,12}}); break;
+            case 'I': stroke({{1,0},{7,0}}); stroke({{4,0},{4,12}}); stroke({{1,12},{7,12}}); break;
+            case 'K': stroke({{0,0},{0,12}}); stroke({{8,0},{0,7}}); stroke({{3,5},{8,12}}); break;
+            case 'M': stroke({{0,12},{0,0},{4,7},{8,0},{8,12}}); break;
+            case 'N': stroke({{0,12},{0,0},{8,12},{8,0}}); break;
+            case 'O': stroke({{2,0},{6,0},{8,2},{8,10},{6,12},{2,12},{0,10},{0,2},{2,0}}); break;
+            case 'R': stroke({{4,6},{8,12}}); [[fallthrough]];
+            case 'P': stroke({{0,12},{0,0},{6,0},{8,2},{8,4},{6,6},{0,6}}); break;
+            case 'S': stroke({{8,1},{6,0},{2,0},{0,2},{0,4},{2,6},{6,6},{8,8},{8,10},{6,12},{2,12},{0,11}}); break;
+            case 'T': stroke({{0,0},{8,0}}); stroke({{4,0},{4,12}}); break;
+            case 'U': stroke({{0,0},{0,10},{2,12},{6,12},{8,10},{8,0}}); break;
+            case 'V': stroke({{0,0},{4,12},{8,0}}); break;
+            case 'X': stroke({{0,0},{8,12}}); stroke({{8,0},{0,12}}); break;
+            case 'Y': stroke({{0,0},{4,6},{8,0}}); stroke({{4,6},{4,12}}); break;
+            case 'Z': stroke({{0,0},{8,0},{0,12},{8,12}}); break;
+            case '/': stroke({{1,13},{7,-1}}); break;
+            }
+            x += key ? 19 : 22;
+        }
+    }
+
+    void axis(float x, float y, bool vertical) {
+        auto point = [=](float a, float b) {
+            return vertical ? Point{x + b, y + a} : Point{x + a, y + b};
+        };
+        line(point(-15, 0), point(15, 0), 2, mint);
+        for (float end : {-15.f, 15.f}) {
+            line(point(end, 0), point(end/2, -8), 2, mint);
+            line(point(end, 0), point(end/2, 8), 2, mint);
+        }
+    }
+
+    void strip(float y, bool paused) {
+        box(2, y - 46, 1276, 92, 24, edge);
+        box(4, y - 44, 1272, 88, 22, ink);
+        for (float x : {250.f, 728.f, 1007.f}) box(x - 1, y - 22, 2, 44, 1, edge);
+        auto key = [&](float x, std::string_view word, Color color) {
+            box(x, y - 25, 19 * float(word.size()) + 21, 50, 11, color);
+            text(x + 14, y, word, true);
+        };
+        key(28, "GRIP", mint);
+        text(142, y, "MOVE");
+        key(276, "STICK", mint);
+        axis(426, y, false);
+        text(456, y, "SIZE");
+        axis(568, y, true);
+        text(596, y, "DEPTH");
+        key(754, "A/X", mint);
+        text(852, y, "CENTER");
+        key(1032, "B/Y", coral);
+        text(1130, y, paused ? "RESUME" : "PAUSE");
+    }
+};
+} // namespace
+
+std::vector<std::uint8_t> hintAtlas() {
+    Atlas atlas{std::vector<std::uint8_t>(Panel::bytes)};
+    atlas.strip(48, false);
+    atlas.strip(144, true);
+    // Dark rims keep the pointer visible over white and matching colors.
+    auto ring = [](float x, float y) {
+        return std::abs(std::hypot(x - 32, y - 224) - 20);
+    };
+    atlas.paint(0, 192, 64, 256, ink, [&](float x, float y) { return ring(x, y) - 7; });
+    atlas.paint(0, 192, 64, 256, mint, [&](float x, float y) { return ring(x, y) - 3.5f; });
+    for (const auto& [r, color] : {std::pair{27.f, ink}, {23.f, paper}, {19.f, coral}})
+        atlas.box(96 - r, 224 - r, 2*r, 2*r, r, color);
+    return std::move(atlas.pixels);
+}
+
+} // namespace ptb
