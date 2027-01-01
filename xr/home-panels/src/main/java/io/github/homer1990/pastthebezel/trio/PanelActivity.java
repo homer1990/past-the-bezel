@@ -23,9 +23,10 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import io.github.homer1990.pastthebezel.trio.PanelBoard.Slot;
+
 import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
 import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
-import io.github.homer1990.pastthebezel.trio.PanelBoard.Slot;
 
 /** Three regular Home tasks. Any card can open or recall either of its peers. */
 public abstract class PanelActivity extends Activity implements PanelBoard.Panel {
@@ -43,6 +44,7 @@ public abstract class PanelActivity extends Activity implements PanelBoard.Panel
     private final Button[] buttons = new Button[Slot.values().length];
     private TextView status;
     private int selection;
+    private Slot waiting;
 
     protected PanelActivity(Slot slot) { this.slot = slot; }
 
@@ -113,6 +115,7 @@ public abstract class PanelActivity extends Activity implements PanelBoard.Panel
 
     @Override protected void onStop() {
         ++selection;
+        waiting = null;
         BOARD.stopped(slot, this);
         super.onStop();
     }
@@ -120,6 +123,8 @@ public abstract class PanelActivity extends Activity implements PanelBoard.Panel
     @Override public int task() { return getTaskId(); }
 
     @Override public void refresh() {
+        // A quick open and close still counts as a successful launch.
+        if (waiting != null && BOARD.task(waiting) >= 0) waiting = null;
         for (Slot target : Slot.values()) {
             String action = target == slot ? "Close " : BOARD.task(target) < 0 ? "Open " : "Show ";
             buttons[target.ordinal()].setText(action + target.name());
@@ -131,6 +136,7 @@ public abstract class PanelActivity extends Activity implements PanelBoard.Panel
 
     private void select(Slot target) {
         final int request = ++selection;
+        waiting = null;
         if (target == slot) {
             if (isTaskRoot() && !BOARD.sharesTask(slot)) finishAndRemoveTask();
             else finish();
@@ -157,12 +163,14 @@ public abstract class PanelActivity extends Activity implements PanelBoard.Panel
                 return;
             }
             status.setText("Opening " + target + "…");
+            waiting = target;
             startActivity(new Intent(this, component(target)).addFlags(LAUNCH_FLAGS));
             status.postDelayed(() -> {
-                if (request == selection && !isDestroyed() && !isFinishing() && BOARD.task(target) < 0)
+                if (request == selection && waiting == target && !isDestroyed() && !isFinishing())
                     status.setText(target + " has not appeared. Check Navigator or retry.");
             }, 3000);
         } catch (RuntimeException error) {
+            waiting = null;
             BOARD.failed(target);
             status.setText(target + " · " + error.getClass().getSimpleName() + " · " + error.getMessage());
         }
