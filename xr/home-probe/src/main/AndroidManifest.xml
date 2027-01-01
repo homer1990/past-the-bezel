@@ -5,8 +5,13 @@
     <metavr:uses-metavr-sdk metavr:minSdkVersion="69" metavr:targetSdkVersion="207" />
     <uses-permission android:name="horizonos.permission.MANAGE_APP_VOLUMETRIC_WINDOWS" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
-    <application android:label="Past the Bezel · Home Test" android:allowBackup="false"
+    <application android:label="Past the Bezel · Home Check" android:allowBackup="false"
         android:hardwareAccelerated="true" android:theme="@android:style/Theme.Material.NoActionBar">
+        <activity android:name=".CardActivity" android:exported="false"
+            android:excludeFromRecents="true" android:resizeableActivity="true"
+            android:label="Bezel calibration card">
+            <layout android:defaultWidth="640dp" android:defaultHeight="400dp" />
+        </activity>
         <activity android:name=".HomeActivity" android:exported="true"
             android:launchMode="singleTop" android:resizeableActivity="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode">

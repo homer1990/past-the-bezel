@@ -9,17 +9,24 @@ package io.github.homer1990.pastthebezel.home;
 final class Trial {
     enum Axis { ROLL, PITCH, YAW, LEVEL }
     enum Mode { POSE, BOTH, ANCHORS }
+    enum Content { SURFACE, ACTIVITY }
 
     final Axis axis;
     final Mode mode;
     final boolean reverse;
     final int slot;
+    final Content content;
 
     Trial(Axis axis, Mode mode, boolean reverse, int slot) {
+        this(axis, mode, reverse, slot, Content.SURFACE);
+    }
+
+    Trial(Axis axis, Mode mode, boolean reverse, int slot, Content content) {
         this.axis = axis;
         this.mode = mode;
         this.reverse = reverse;
         this.slot = slot;
+        this.content = content;
     }
 
     int degrees() {
@@ -44,7 +51,7 @@ final class Trial {
     float z() { return -1.5f; }
 
     @Override public String toString() {
-        return "Slot " + (slot + 1) + " / " + mode + (mode == Mode.ANCHORS ? "" :
+        return "Slot " + (slot + 1) + " / " + content + " / " + mode + (mode == Mode.ANCHORS ? "" :
                 " / " + axis + " " + label() + " / m (" + x() + ", " + y() + ", " + z() + ")");
     }
 }

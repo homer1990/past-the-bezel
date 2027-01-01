@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+package io.github.homer1990.pastthebezel.home;
+
+import android.app.Activity;
+import android.os.Bundle;
+
+/** An independent content source for Home when the embedded surface path fails. */
+public final class CardActivity extends Activity {
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        setContentView(new CardView(this));
+    }
+}

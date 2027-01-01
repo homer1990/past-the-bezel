@@ -33,29 +33,33 @@ jobs:
       - name: Check orientation, spacing and reversal in all placement modes
         run: |
           javac --release 17 -d "$RUNNER_TEMP/trials" \
-            xr/home-probe/src/main/java/io/github/homer1990/pastthebezel/home/Trial.java xr/home-probe/tests/TrialTest.java
+            xr/home-probe/src/main/java/io/github/homer1990/pastthebezel/home/{Trial,FailureText}.java \
+            xr/home-probe/tests/{TrialTest,FailureTextTest}.java
           java -cp "$RUNNER_TEMP/trials" io.github.homer1990.pastthebezel.home.TrialTest
+          java -cp "$RUNNER_TEMP/trials" io.github.homer1990.pastthebezel.home.FailureTextTest
       - name: Assemble arm64 Home APK
         run: gradle --no-daemon -p xr/home-probe assembleDebug
       - name: Verify signature, normal launch, permissions and native probe
         run: |
           mkdir -p out
-          cp xr/home-probe/build/outputs/apk/debug/*.apk out/ptb-quest-home.apk
+          cp xr/home-probe/build/outputs/apk/debug/*.apk out/ptb-quest-home-check.apk
           cd out
-          apk=ptb-quest-home.apk
+          apk=ptb-quest-home-check.apk
           tools="$ANDROID_HOME/build-tools/35.0.0"
           "$tools/apksigner" verify --verbose "$apk"
           "$tools/aapt" dump badging "$apk" > ../badging.txt
-          grep -F "package: name='io.github.homer1990.pastthebezel.home'" ../badging.txt
+          grep -F "package: name='io.github.homer1990.pastthebezel.homecheck'" ../badging.txt
           grep -F "launchable-activity: name='io.github.homer1990.pastthebezel.home.HomeActivity'" ../badging.txt
           "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > ../manifest.txt
           grep -F 'com.oculus.intent.category.2D' ../manifest.txt
           grep -F 'uses-metavr-sdk' ../manifest.txt
+          grep -F 'io.github.homer1990.pastthebezel.home.CardActivity' ../manifest.txt
+          grep -F 'android:debuggable' ../manifest.txt
           if grep -Eq 'com.oculus.intent.category.VR|IMMERSIVE_HMD|com.oculus.feature.PASSTHROUGH' ../manifest.txt; then exit 1; fi
           "$tools/aapt" dump permissions "$apk" > ../permissions.txt
           cat ../permissions.txt
           grep -F horizonos.permission.MANAGE_APP_VOLUMETRIC_WINDOWS ../permissions.txt
-          if grep -Eq 'android.permission.(INTERNET|CAMERA)|HAND_TRACKING|HEADSET_CAMERA|permission.MANAGE_VOLUMETRIC_WINDOWS|ADD_ROOT_VOLUMETRIC_WINDOW' ../permissions.txt; then exit 1; fi
+          if grep -Eq 'android.permission.(INTERNET|CAMERA|INTERNAL_SYSTEM_WINDOW)|HAND_TRACKING|HEADSET_CAMERA|permission.MANAGE_VOLUMETRIC_WINDOWS|ADD_ROOT_VOLUMETRIC_WINDOW' ../permissions.txt; then exit 1; fi
           unzip -t "$apk" classes.dex lib/arm64-v8a/libptb_probe.so lib/arm64-v8a/libopenxr_loader.so
           unzip -p "$apk" lib/arm64-v8a/libptb_probe.so > ../probe.so
           readelf --dyn-syms --wide ../probe.so > ../symbols
@@ -65,7 +69,7 @@ jobs:
           sha256sum "$apk" | tee "$apk.sha256"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: ptb-quest-home
+          name: ptb-quest-home-check
           path: out/
           if-no-files-found: error
           retention-days: 7

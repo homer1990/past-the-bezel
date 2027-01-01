@@ -6,8 +6,9 @@
 package io.github.homer1990.pastthebezel.home;
 
 import android.app.Activity;
+import android.app.PendingIntent;
+import android.content.Intent;
 import android.os.Handler;
-import android.os.IBinder;
 import android.os.Looper;
 import android.util.Log;
 import android.util.Size;
@@ -33,6 +34,7 @@ import metavr.view.VolumetricWindowToken;
 final class HomeWindows implements HomeActivity.Windows {
     private static final int WIDTH = 640, HEIGHT = 400;
     private static final String TAG = "PtbHome";
+    private static int nextActivityRequest;
     private final Activity parent;
     private final VolumetricWindowManager manager;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -71,7 +73,8 @@ final class HomeWindows implements HomeActivity.Windows {
         try {
             child.open();
         } catch (RuntimeException | LinkageError error) {
-            child.failed(HomeActivity.explain(error));
+            Log.w(TAG, child.stage, error);
+            child.failed(child.stage + " · " + HomeActivity.explain(error));
         }
     }
 
@@ -103,25 +106,42 @@ final class HomeWindows implements HomeActivity.Windows {
         private final Trial trial;
         private SurfaceControlViewHost host;
         private SurfaceControlViewHost.SurfacePackage surface;
+        private PendingIntent pending;
+        private String stage = "Meta parent token";
         private VolumetricWindowToken token;
-        private final Runnable timeout = () -> failed("No response after 10 s");
+        private final Runnable timeout = () -> failed("Meta addWindow · No response after 10 s");
 
         Child(Trial trial) { this.trial = trial; }
 
-        @SuppressWarnings("deprecation")
         void open() {
             VolumetricWindowToken root = ActivityExt.getVolumetricWindowToken(parent);
             if (root == null) throw new IllegalStateException("No Home window token. Retry once visible.");
 
-            // Display-only surfaces. Each gets the same pixels and no simulated tilt.
-            host = new SurfaceControlViewHost(parent, parent.getDisplay(), (IBinder) null);
-            host.setView(new CardView(parent), WIDTH, HEIGHT);
-            surface = host.getSurfacePackage();
-            if (surface == null) throw new IllegalStateException("Missing card surface");
+            stage = "Meta request";
             VolumetricWindowPlacementParams.Builder request = new VolumetricWindowPlacementParams.Builder()
                     .setParentWindowToken(root)
-                    .setSurfacePackage(surface)
                     .setRequestedSurfaceSize(new Size(WIDTH, HEIGHT));
+            if (trial.content == Trial.Content.ACTIVITY) {
+                // Independent content path. Never construct an embedded Android view host here.
+                stage = "Android activity intent";
+                Intent intent = new Intent(parent, CardActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+                pending = PendingIntent.getActivity(parent, ++nextActivityRequest, intent,
+                        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_ONE_SHOT);
+                stage = "Meta activity payload";
+                request.setPendingIntent(pending);
+            } else {
+                stage = "Android host token";
+                host = HostSurface.create(parent);
+                stage = "Android setView";
+                host.setView(new CardView(parent), WIDTH, HEIGHT);
+                stage = "Android surface package";
+                surface = host.getSurfacePackage();
+                if (surface == null) throw new IllegalStateException("Missing card surface");
+                stage = "Meta surface payload";
+                request.setSurfacePackage(surface);
+            }
+            stage = "Meta placement parameters";
             if (trial.mode != Trial.Mode.ANCHORS) {
                 float[] q = trial.quaternion();
                 request.setRequestedPose(new Pose(new Vector4f(q[0], q[1], q[2], q[3]),
@@ -129,8 +149,10 @@ final class HomeWindows implements HomeActivity.Windows {
                 request.setRequestedBounds(new Extent3f(0.40f, 0.25f, 0.005f));
             }
             if (trial.mode != Trial.Mode.POSE) request.setLayoutParams(anchor(trial.slot));
+            VolumetricWindowPlacementParams placement = request.build();
+            stage = "Meta addWindow";
             handler.postDelayed(timeout, 10_000);
-            manager.addWindow(request.build(), parent.getMainExecutor(), this);
+            manager.addWindow(placement, parent.getMainExecutor(), this);
         }
 
         @Override public void onSuccess(VolumetricWindowToken added) {
@@ -168,6 +190,10 @@ final class HomeWindows implements HomeActivity.Windows {
 
         void remove() {
             handler.removeCallbacks(timeout);
+            if (pending != null) {
+                pending.cancel();
+                pending = null;
+            }
             if (token != null) {
                 removeWindow(token);
                 token = null;
@@ -177,7 +203,12 @@ final class HomeWindows implements HomeActivity.Windows {
                 surface = null;
             }
             if (host != null) {
-                host.release();
+                // A failed setView can leave a partly initialized Android view root.
+                try {
+                    host.release();
+                } catch (RuntimeException | LinkageError error) {
+                    Log.w(TAG, "Host cleanup", error);
+                }
                 host = null;
             }
         }

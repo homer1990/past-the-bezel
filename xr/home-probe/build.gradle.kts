@@ -9,11 +9,11 @@ android {
     ndkVersion = "27.2.12479018"
 
     defaultConfig {
-        applicationId = "io.github.homer1990.pastthebezel.home"
+        applicationId = "io.github.homer1990.pastthebezel.homecheck"
         minSdk = 32
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.6"
+        versionCode = 7
+        versionName = "0.7"
         ndk { abiFilters += "arm64-v8a" }
     }
     buildFeatures { prefab = true }

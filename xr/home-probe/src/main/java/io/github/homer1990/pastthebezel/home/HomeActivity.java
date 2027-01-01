@@ -25,7 +25,7 @@ import java.util.concurrent.Executors;
 import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
 import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
 
-/** A single ordinary Android activity. No immersive activity or XR session. */
+/** Home controls with an embedded surface test and an independent activity test. */
 public final class HomeActivity extends Activity {
     interface Windows {
         void place(Trial trial);
@@ -41,12 +41,14 @@ public final class HomeActivity extends Activity {
     private final Button[] axes = new Button[4], modes = new Button[3], singles = new Button[3];
     private final TextView[] results = new TextView[3];
     private final Trial[] trials = new Trial[3];
-    private TextView platform, summary, full, operation;
-    private Button reverse, run, clear, details, refresh;
+    private TextView platform, summary, full, operation, baseline;
+    private Button reverse, run, clear, details, refresh, surfaceButton, activityButton, check, angles;
+    private ProbeReport report;
     private Trial.Axis axis = Trial.Axis.ROLL;
-    private Trial.Mode mode = Trial.Mode.POSE;
+    private Trial.Mode mode = Trial.Mode.ANCHORS;
+    private Trial.Content content = Trial.Content.SURFACE;
     private Windows windows;
-    private boolean reversed, closing;
+    private boolean reversed, closing, checking;
     private int generation;
     private int lastSelection = -1;
 
@@ -54,6 +56,8 @@ public final class HomeActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        report = new ProbeReport(this);
+        report.line("Home Check 0.7 / Android API " + android.os.Build.VERSION.SDK_INT);
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(NAVY);
         LinearLayout root = column();
@@ -62,12 +66,30 @@ public final class HomeActivity extends Activity {
 
         LinearLayout head = row();
         add(root, head, 0);
-        head.addView(label("Home window test", 28, PAPER, true), weight(WRAP_CONTENT, 0));
-        head.addView(label("PAST THE BEZEL   /   0.6", 14, MINT, true));
+        head.addView(label("Home Check", 28, PAPER, true), weight(WRAP_CONTENT, 0));
+        head.addView(label("PAST THE BEZEL   /   0.7", 14, MINT, true));
         platform = label("Checking Horizon OS…", 16, MUTED, false);
         add(root, platform, 4);
-        add(root, label("Compare the outer borders of the three grids. Reverse the angles to see if the windows turn. "
-                + "Created means Home accepted a window. Only you can confirm its angle.", 17, PAPER, false), 12);
+        baseline = label("Checking one upright card…", 17, PAPER, true);
+        baseline.setTextIsSelectable(true);
+        add(root, baseline, 10);
+        LinearLayout options = row();
+        add(root, options, 12);
+        surfaceButton = action("Surface", v -> { content = Trial.Content.SURFACE; changed(); });
+        activityButton = action("Activity", v -> { content = Trial.Content.ACTIVITY; changed(); });
+        check = action("Check one", v -> checkOne(Trial.Content.SURFACE));
+        angles = action("Test angles", v -> {
+            mode = Trial.Mode.POSE;
+            axis = Trial.Axis.ROLL;
+            reversed = false;
+            updateControls();
+            place(-1);
+        });
+        style(angles, true);
+        options.addView(surfaceButton, weight(dp(50), 0));
+        options.addView(activityButton, weight(dp(50), 1));
+        options.addView(check, weight(dp(50), 2));
+        options.addView(angles, weight(dp(50), 3));
 
         String[] rotations = {"Roll Z", "Tilt X", "Tilt Y", "All 0°"};
         LinearLayout axisRow = row();
@@ -125,7 +147,8 @@ public final class HomeActivity extends Activity {
             results[i].setGravity(Gravity.CENTER);
             add(box, results[i], 10);
         }
-        add(root, label("Tap one card above to test it alone. Choose Anchors only to check ordinary placement without a pose.", 15, MUTED, false), 10);
+        add(root, label("Created means Home accepted a window. Compare the borders before and after Reverse angles. "
+                + "Tap any card button to try it alone.", 15, MUTED, false), 10);
 
         LinearLayout diag = row();
         add(root, diag, 20);
@@ -162,15 +185,30 @@ public final class HomeActivity extends Activity {
             version = Integer.toString(api);
             if (api < 207) throw new IllegalStateException("Home windows need Meta OS API 207 or later");
             windows = new HomeWindows(this, this::result);
-            place(-1);
+            checkOne(Trial.Content.SURFACE);
         } catch (RuntimeException | LinkageError error) {
-            operation.setText("Window test unavailable · " + explain(error));
-            Log.w(TAG, operation.getText().toString());
+            baseline.setText("Window test unavailable · " + explain(error));
+            baseline.setTextColor(CORAL);
+            report.line(baseline.getText().toString());
+            Log.w(TAG, baseline.getText().toString(), error);
         }
         String line = "Meta OS API " + version + "   /   App window permission " + permission;
         platform.setText(line);
+        report.line(line);
         Log.i(TAG, line);
         updateControls();
+    }
+
+    private void checkOne(Trial.Content source) {
+        content = source;
+        mode = Trial.Mode.ANCHORS;
+        if (source == Trial.Content.SURFACE) {
+            baseline.setText("Checking one upright surface to the right…");
+            baseline.setTextColor(PAPER);
+        }
+        updateControls();
+        place(2);
+        checking = true;
     }
 
     private void changed() {
@@ -184,6 +222,12 @@ public final class HomeActivity extends Activity {
 
     private void updateControls() {
         boolean enabled = windows != null;
+        style(surfaceButton, content == Trial.Content.SURFACE);
+        style(activityButton, content == Trial.Content.ACTIVITY);
+        surfaceButton.setEnabled(enabled);
+        activityButton.setEnabled(enabled);
+        check.setEnabled(enabled);
+        angles.setEnabled(enabled);
         for (int i = 0; i < axes.length; ++i) {
             style(axes[i], axis.ordinal() == i);
             axes[i].setEnabled(enabled && mode != Trial.Mode.ANCHORS);
@@ -200,10 +244,12 @@ public final class HomeActivity extends Activity {
     }
 
     private void reset() {
+        if (checking) baseline.setText("Check interrupted. Tap Check one to retry.");
+        checking = false;
         ++generation;
         if (windows != null) windows.clear();
         for (int i = 0; i < 3; ++i) {
-            trials[i] = new Trial(axis, mode, reversed, i);
+            trials[i] = new Trial(axis, mode, reversed, i, content);
             singles[i].setText("Card " + (i + 1) + "   " + trials[i].label());
             results[i].setText("Idle");
             results[i].setTextColor(MUTED);
@@ -223,6 +269,7 @@ public final class HomeActivity extends Activity {
             for (int i = 0; i < 3; ++i) {
                 if (only >= 0 && i != only) continue;
                 results[i].setText("Requesting…");
+                report.line("Request " + trials[i]);
                 Log.i(TAG, "Request " + trials[i]);
                 windows.place(trials[i]);
             }
@@ -233,26 +280,43 @@ public final class HomeActivity extends Activity {
         if (closing) return;
         results[slot].setTextColor(accepted ? MINT : CORAL);
         results[slot].setText(status);
+        report.line(trials[slot] + " / " + status);
         Log.i(TAG, trials[slot] + " / " + status);
+        if (!checking) return;
+        checking = false;
+        baseline.setTextColor(accepted ? MINT : CORAL);
+        if (content == Trial.Content.SURFACE) {
+            baseline.setText("Surface · " + status);
+            if (!accepted) {
+                final int request = generation;
+                operation.post(() -> {
+                    if (!closing && generation == request) checkOne(Trial.Content.ACTIVITY);
+                });
+            }
+        } else {
+            baseline.append("\nActivity · " + status);
+        }
+        if (accepted) baseline.append("   /   If you see the grid, tap Test angles.");
     }
 
     private void scan() {
         refresh.setEnabled(false);
         summary.setText("Reading advertised extensions…");
         worker.execute(() -> {
-            String report;
+            String runtimeInfo;
             try {
                 System.loadLibrary("ptb_probe");
-                report = inspectRuntime(this);
-                if (report == null) report = "OpenXR extension status unknown.\nNo report.";
+                runtimeInfo = inspectRuntime(this);
+                if (runtimeInfo == null) runtimeInfo = "OpenXR extension status unknown.\nNo report.";
             } catch (RuntimeException | LinkageError e) {
-                report = "OpenXR extension status unknown.\n" + explain(e);
+                runtimeInfo = "OpenXR extension status unknown.\n" + explain(e);
             }
-            String[] lines = report.split("\n", 2);
-            for (String line : report.split("\n")) if (!line.isEmpty()) Log.i(TAG, line);
+            String[] lines = runtimeInfo.split("\n", 2);
+            for (String line : runtimeInfo.split("\n")) if (!line.isEmpty()) Log.i(TAG, line);
             runOnUiThread(() -> {
                 if (closing) return;
                 refresh.setEnabled(true);
+                report.line(lines[0]);
                 summary.setText(lines[0]);
                 full.setText(lines.length > 1 ? lines[1] : "");
             });
@@ -262,13 +326,13 @@ public final class HomeActivity extends Activity {
     @Override protected void onDestroy() {
         closing = true;
         if (windows != null) windows.clear();
+        report.close();
         worker.shutdownNow();
         super.onDestroy();
     }
 
     static String explain(Throwable failure) {
-        String message = failure.getMessage();
-        return failure.getClass().getSimpleName() + (message == null ? "" : " · " + message);
+        return FailureText.describe(failure);
     }
 
     private int dp(int value) {
