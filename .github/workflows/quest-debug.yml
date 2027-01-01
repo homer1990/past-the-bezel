@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: MPL-2.0
+name: Quest debug APK
+
+on:
+  push:
+    branches: [experiment/openxr-panel]
+    paths:
+      - xr/android/**
+      - xr/panel/**
+      - xr/CMakeLists.txt
+      - .github/workflows/quest-debug.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Select JDK 17 and install Android build tools
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'platforms;android-34' 'build-tools;34.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+      - name: Assemble offline arm64 debug APK
+        run: gradle --no-daemon -p xr/android assembleDebug
+      - name: Verify native libraries, signature and offline permissions
+        run: |
+          mkdir -p out
+          cp xr/android/build/outputs/apk/debug/*.apk out/ptb-quest-debug.apk
+          cd out
+          apk=ptb-quest-debug.apk
+          tools="$ANDROID_HOME/build-tools/34.0.0"
+          "$tools/apksigner" verify --verbose "$apk"
+          "$tools/aapt" dump permissions "$apk" > permissions.txt
+          cat permissions.txt
+          if grep -Fq android.permission.INTERNET permissions.txt; then exit 1; fi
+          unzip -t "$apk" lib/arm64-v8a/libptb_card.so
+          unzip -t "$apk" lib/arm64-v8a/libopenxr_loader.so
+          sha256sum "$apk" > "$apk.sha256"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ptb-quest-debug
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
