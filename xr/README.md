@@ -4,27 +4,47 @@ Can an app on the headset keep a window in place while you turn your head? This 
 
 | Build | Where the panel runs | What it can show |
 | --- | --- | --- |
-| [Android card](#android-card) | On the headset, using its own OpenXR runtime | A bundled video with a static fallback. No PC connection. |
+| [Android card](#android-card) | On the headset, using its own OpenXR runtime | A local video panel you can move with either Touch controller. No PC connection. |
 | [Linux viewer](#linux-viewer) | On a Linux OpenXR runtime, optionally connected to a headset by WiVRn | The static card, a selected window or a virtual output. |
 
-**Status.** The Linux viewer built on Fedora 45. The [arm64 debug build](https://github.com/homer1990/past-the-bezel/actions/runs/53170664204) passed the Android toolchain, APK signature, library, permission and movie packaging checks. The host simulations used Mesa software Vulkan and stand-ins for OpenXR, Android and the decoder. Physical Quest playback, live portal capture and WiVRn delivery still need verification.
+### What has been tested
+
+On January 1, 2027, the [Motion build](https://github.com/homer1990/past-the-bezel/actions/runs/53170664204) ran on a physical Quest 3. The tester saw movement and both orientation markers. The panel stayed put during head turns. The 30 FPS label describes the encoded clip. No frame rate, latency or tracking error was measured.
+
+The [Controls build](https://github.com/homer1990/past-the-bezel/actions/runs/53174280361) adds the interactions below. They passed host simulations using software Vulkan and stand-ins for the controllers, runtime, Android and decoder. They still need a headset test. The Linux viewer built on Fedora 45. Live portal capture and WiVRn delivery are unverified.
 
 ## What to look for
 
 A white arrow points up inside a mint circle. A mint square is on the left and a coral diamond on the right. Check that the border is complete, the grid cells are square and the circle looks round. Turn your head a little and look back. The card should stay at the same spot relative to the runtime's local origin. Recentring can move that origin.
 
-The 1280 × 720 quad is 1.3 metres wide, 1.5 metres in front of the local origin, visible to both eyes in opaque VR. It has no room anchor, camera, passthrough, audio or remote input. If the panel is outside your field of view, check how the runtime defines its local origin.
+The 1280 × 720 quad starts 1.3 metres wide and 1.5 metres in front of the local origin, visible to both eyes in opaque VR. It has no room anchor, camera, passthrough, audio or remote input. If the panel is outside your field of view, check how the runtime defines its local origin.
 
 ## Android card
 
-**Past the Bezel · Motion** runs locally on Quest 3. It first submits a static card through Vulkan. Once the panel is visible, the app asks the Android decoder to play a [four-second clip](android/src/main/assets/motion.mp4) directly into an OpenXR Surface. The app requests no network permission. It runs without a PC, WiVRn or desktop sharing.
+**Past the Bezel · Controls** runs locally on Quest 3. It first submits a static card through Vulkan. Once the panel is visible, the app asks the Android decoder to play a [four-second clip](android/src/main/assets/motion.mp4) directly into an OpenXR Surface. The app requests no network permission. It runs without a PC, WiVRn or desktop sharing.
+
+### Touch controls
+
+Aim either controller at the video. A mint ring marks where the ray hits. The strip below the video shows the available controls. The controls affect the local panel only.
+
+| Action | Result |
+| --- | --- |
+| Hold the side grip over the panel | The ring turns coral. Move or turn your controller to carry the panel. Release to leave it in place. |
+| Thumbstick left or right | Shrink or enlarge the panel while aiming at it or holding it. Width ranges from 0.45 to 2.6 metres. |
+| Thumbstick up or down | Push the panel away or bring it closer. The stronger thumbstick axis wins. |
+| A on the right or X on the left | Bring the panel to eye level in front of you at its starting size and distance. Works without aiming at it. |
+| B on the right or Y on the left | Pause or resume playback. While paused you can still move the panel. |
+
+The grip has to start on the panel. If the controller loses tracking or the application loses focus, release and squeeze again to pick it back up. Placement lasts for this session. Hand tracking and desktop mouse or keyboard control are outside this build.
 
 ### Try it on the headset
 
-1. Download the `ptb-quest-debug` artifact from a successful [Quest debug APK run](https://github.com/homer1990/past-the-bezel/actions). GitHub requires sign-in for artifact downloads. Artifacts expire after seven days. Extract the ZIP and open a terminal in the extracted directory.
-2. On Fedora, run `sha256sum -c ptb-quest-debug.apk.sha256`. With one already authorized headset connected through ADB, run `adb install ptb-quest-debug.apk`. Each clean CI runner generates its own debug signing key. An older installation signed with another key can prevent an update.
-3. Launch **Past the Bezel · Motion** from the headset's Unknown Sources list. Check the left and right markers, then slowly turn your head and look back.
-4. Watch two full laps. The coral dot should move clockwise and cross the top as the frame counter rolls from 120 to 001. Pause and resume the app. A new visible session should start a fresh decoder. If the runtime ends the session, relaunch the app.
+1. Download the `ptb-quest-controls` artifact from a successful [Quest debug APK run](https://github.com/homer1990/past-the-bezel/actions). GitHub requires sign-in for artifact downloads. Artifacts expire after seven days. Extract the ZIP and open a terminal in the extracted directory.
+2. On Fedora, run `sha256sum -c ptb-quest-controls.apk.sha256`. With one already authorized headset connected through ADB, run `adb install ptb-quest-controls.apk`. Controls uses its own app ID and can coexist with Motion. Later CI builds of Controls may have a different debug signing key.
+3. Launch **Past the Bezel · Controls** from the headset's Unknown Sources list. Check the left and right markers, then slowly turn your head and look back.
+4. Watch two full laps. The coral dot should move clockwise and cross the top as the frame counter rolls from 120 to 001. Press B or Y to pause for five seconds, move the panel while paused, then resume. Check that the counter advances again.
+5. Grab a point away from the centre with each hand in turn. Check that it stays under the pointer. Change size and distance separately. Let go, turn away, then use A or X to bring the panel back.
+6. Open the system menu during a grab. Return with the grip still held. The panel should stay put until a fresh grip. If the runtime ends the session, relaunch the app.
 
 If the arrow stays still **and there is no moving dot or counter**, the static fallback is showing. Capture the reason on an authorized debugging connection.
 
@@ -35,6 +55,7 @@ adb logcat -d -s PastTheBezel
 | Log message | What it tells us |
 | --- | --- |
 | First H.264 frame released to the OpenXR surface | The decoder handed a frame to the surface. Check both eyes for actual playback. |
+| Controls unavailable or Hints unavailable | Input setup or the extra display layers failed. Playback can still work. |
 | Static card fallback | The following text identifies the failed step. Examples include an unavailable extension, codec setup failure or a three-second stall. |
 | An error before the card appears | Check the OpenXR loader, Vulkan support and runtime session. |
 
@@ -68,7 +89,7 @@ cmake --build build/xr --parallel
 ctest --test-dir build/xr --output-on-failure
 ```
 
-The tests cover portal selections, card orientation, synthetic video and CLI options. They do not start an OpenXR runtime or ask for desktop access. To build just the C++ panel without Qt or GStreamer, configure a separate build directory with `-DPTB_DESKTOP=OFF`.
+The tests cover grab and release, tracking loss, placement limits, controller graphics, portal selections, card orientation, synthetic video and CLI options. They do not start an OpenXR runtime or ask for desktop access. To build just the C++ panel without Qt or GStreamer, configure a separate build directory with `-DPTB_DESKTOP=OFF`.
 
 ### Try the card first
 
@@ -104,7 +125,7 @@ The viewer ends on a portal close, capture error, end of stream or reported Open
 
 ## Next Android experiment
 
-Confirm local playback on a Quest 3. Then send one encoded window from a paired Linux host to the headset. Keep the window's pose, head tracking and compositing local. Keep application state and capture permission on the host. Require a first-frame acknowledgement before committing a handoff. On host loss, cover the image immediately and expire the grey placeholder as described in the [station lifecycle](../docs/design.md#station-lifecycle). The two builds here do not yet talk to one another.
+Send one encoded window from a paired Linux host to the headset. Keep the window's pose, head tracking and compositing local. Keep application state and capture permission on the host. Require a first-frame acknowledgement before committing a handoff. On host loss, cover the image immediately and expire the grey placeholder as described in the [station lifecycle](../docs/design.md#station-lifecycle). The two builds here do not yet talk to one another.
 
 ### References
 
