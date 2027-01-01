@@ -11,7 +11,7 @@ Can an app on the headset keep a window in place while you turn your head? This 
 
 On January 1, 2027, the [Motion build](https://github.com/homer1990/past-the-bezel/actions/runs/53170664204) ran on a physical Quest 3. The tester saw movement and both orientation markers. The panel stayed put during head turns. The 30 FPS label describes the encoded clip. No frame rate, latency or tracking error was measured.
 
-The [Controls build](https://github.com/homer1990/past-the-bezel/actions/runs/53174280361) received a positive headset report. The Spatial build adds Home and hand input, and extends the controller grab to pitch, yaw and roll. Host tests exercised the input, geometry, playback and return callback with simulated devices and software Vulkan. The Home window, switching modes and tracking on a real headset still need verification. The Linux viewer built on Fedora 45. Live portal capture and WiVRn delivery are unverified.
+The [Controls build](https://github.com/homer1990/past-the-bezel/actions/runs/53174280361) received a positive headset report. The [Spatial build](https://github.com/homer1990/past-the-bezel/actions/runs/53176529847) introduced Home and hand input. Pivot replaces the hand controls while keeping the Touch controller gestures. Host tests exercised the input, geometry, playback and return callback with simulated devices and software Vulkan. The Home window, switching modes and tracking on a real headset still need verification. The Linux viewer built on Fedora 45. Live portal capture and WiVRn delivery are unverified.
 
 ## What to look for
 
@@ -21,7 +21,7 @@ In OpenXR, the 1280 × 720 quad starts 1.3 metres wide and 1.5 metres in front o
 
 ## Android card
 
-**Past the Bezel · Spatial** is a [hybrid Quest app](https://developers.meta.com/vr/documentation/android-apps/spatial-sdk/hybrid-apps-overview/). It runs one view at a time. Both play the same [four-second clip](android/src/main/assets/motion.mp4) locally. The app requests hand tracking and has no network permission. It needs no PC connection to play.
+**Past the Bezel · Pivot** is a [hybrid Quest app](https://developers.meta.com/vr/documentation/android-apps/spatial-sdk/hybrid-apps-overview/). It runs one view at a time. Both play the same [four-second clip](android/src/main/assets/motion.mp4) locally. The app requests hand tracking and has no network permission. It needs no PC connection to play.
 
 ### Home window
 
@@ -31,21 +31,32 @@ Launch the app from Home to put it beside your other windows. Use the system bar
 
 ### Open in 3D
 
-Select **Open in 3D** to leave the Home window and start a fresh OpenXR session. The panel, buttons and pointer now share a single 3D pose. A mint ring marks a hit and turns coral during a grab. Grab near a corner and turn your wrist. The corner should stay under the pointer as the entire panel turns. Release to leave it in place.
+Select **Open in 3D** to leave the Home window and start a fresh OpenXR session. The panel, buttons and pointer now share a single 3D pose. A mint ring marks a hit and turns coral during a grab. Grab the video with either hand or a controller. Release to leave the panel in place.
 
-Aim at **Center**, **Pause** / **Resume** or **Home** below the panel and pinch or squeeze the side grip to select it. **Home** closes the decoder and OpenXR session, then asks Horizon OS to reopen the Home window. The two players keep separate states. A 3D pose lasts for one session.
+Release the panel, then aim at **Center**, **Pause** / **Resume** or **Home** below the panel and pinch or squeeze the side grip to select it. **Home** closes the decoder and OpenXR session, then asks Horizon OS to reopen the Home window. The two players keep separate states. A 3D pose lasts for one session.
 
 ### Hand controls
 
-Enable [hand tracking](https://developers.meta.com/vr/documentation/native/android/mobile-hand-tracking/) in the headset and put the controllers down. Start with open hands.
+Enable [hand tracking](https://developers.meta.com/vr/documentation/native/android/mobile-hand-tracking/), put the controllers down and open both hands. Aim either hand at the video, then pinch thumb and index finger. **That first pinch is the pivot.** Moving it carries the panel. Turning your wrist alone leaves the angle unchanged.
 
-| Gesture | Result |
-| --- | --- |
-| Point at the video, then pinch thumb and index finger | Hold the pinch and move your hand to carry the panel. Turn your wrist to tilt it or roll it. |
-| Keep holding and pinch with the other hand | Move your hands apart to enlarge or together to shrink. Release the second pinch to keep moving at the new size. |
-| Pinch thumb and middle finger with the index finger free | Recenter and level the panel, even when it is out of sight. |
+![A coral pivot on the video and a mint Rotate pointer at the upper left corner. The guide lists corner rotation, edge tilt and interior sizing.](../docs/quest-pivot.png)
 
-The viewer requests `XR_EXT_hand_tracking` and `XR_FB_hand_tracking_aim` together when available. It uses the aim ray for pointing and the tracked palm for wrist rotation. An active Touch pointer takes priority on that side. The app ignores system gestures. If tracking or focus drops, open your fingers and pinch again.
+*Front view composed from the bundled clip and the app’s actual overlay graphics. The small coral dot inside the circle marks the first pinch. The larger dot on the rim belongs to the test video.*
+
+Keep holding. Point your other hand at the panel and check the mint label before you pinch. The label turns coral and the selected tool stays active until you release.
+
+| Second pinch | Motion | Result |
+| --- | --- | --- |
+| Any corner | Sweep the corner in an arc around the first pinch | Rotate in the panel’s plane |
+| Top or bottom edge | Push away or pull toward you | Tilt X |
+| Left or right edge | Push away or pull toward you | Tilt Y |
+| Inside the panel | Spread your hands or bring them together | Resize |
+
+Release just the second pinch to choose another tool. Release the first to set the panel down. Pinch thumb and middle finger with the index finger free to recenter and level it.
+
+Each edge covers the outer eighth of its dimension. Where two edges meet, the corner wins. Tilt follows the change in depth between palms along the panel’s starting normal. The first 4 mm absorb jitter, then 10 cm gives 30° of tilt. A single tilt stops at 75° or earlier near an edge-on view. For rotation, choose a corner away from the pivot. Crossing the pivot cancels rotation until the next pinch. A pinch that starts outside the video does nothing.
+
+The viewer uses `XR_EXT_hand_tracking` and `XR_FB_hand_tracking_aim` when both are available. An active Touch pointer takes priority on that side. The app ignores system gestures. If tracking or focus drops, open your fingers and pinch again. The corner guide needs five compositor layers. With four, both pointers remain visible. With three, the tool label takes priority over the pivot marker.
 
 ### Touch controls
 
@@ -59,11 +70,11 @@ The viewer requests `XR_EXT_hand_tracking` and `XR_FB_hand_tracking_aim` togethe
 
 ### Try it on the headset
 
-1. Download the `ptb-quest-spatial` artifact from the [Spatial build](https://github.com/homer1990/past-the-bezel/actions/runs/53176529847). GitHub requires sign-in. Artifacts expire after seven days. Extract the ZIP and open a terminal in the extracted directory.
-2. On Fedora, run `sha256sum -c ptb-quest-spatial.apk.sha256`. With one authorized headset available through ADB, run `adb install ptb-quest-spatial.apk`. Spatial installs alongside Motion and Controls. Later CI builds may have different debug signing keys.
-3. Launch **Past the Bezel · Spatial** from Unknown Sources. Put it beside another Home window. Try all three sliders, resize the window and check that all four corners stay visible. Reset the angles.
-4. Choose **Open in 3D**. Check the left and right markers and watch the dot complete two laps. Pause the clip, grab off-centre, tilt and roll the panel, release and resume using the button on the turned strip.
-5. Try one pinch, two pinches and a middle-finger reset. Open the system menu during a grab. Return with the grip still held. The panel should stay put until a fresh grip. If the runtime ends the session, relaunch.
+1. Download the `ptb-quest-pivot` artifact from the [Pivot build](https://github.com/homer1990/past-the-bezel/actions/runs/53177613097). GitHub requires sign-in. Artifacts expire after seven days. Extract the ZIP and open a terminal in the extracted directory.
+2. On Fedora, run `sha256sum -c ptb-quest-pivot.apk.sha256`. With one authorized headset available through ADB, run `adb install ptb-quest-pivot.apk`. Pivot installs alongside Motion, Controls and Spatial. Later CI builds may have different debug signing keys.
+3. Launch **Past the Bezel · Pivot** from Unknown Sources. Put it beside another Home window. Try all three sliders, resize the window and check that all four corners stay visible. Reset the angles.
+4. Choose **Open in 3D**. Check the left and right markers and watch the dot complete two laps. Pause the clip. Pinch off-centre and hold. Use the other hand to rotate a corner, release it and tilt a side. Check that the original point stays under the first hand. Release both, then resume playback on the angled strip.
+5. Switch hands, resize from the interior and try a middle-finger reset. Open the system menu during a grab. Return with the grip still held. The panel should stay put until a fresh grip. If the runtime ends the session, relaunch.
 6. Select **Home** on the strip. Look for the original slider settings and check that the Home player still works.
 
 In 3D the app submits a static card through Vulkan while the decoder starts. If the arrow stays still **and there is no moving dot or counter**, the static fallback is showing. Capture the reason on an authorized debugging connection.
@@ -109,7 +120,7 @@ cmake --build build/xr --parallel
 ctest --test-dir build/xr --output-on-failure
 ```
 
-The tests cover grab and release, off-centre rotation, toolbar hits, two-hand scaling, tracking loss, placement limits, control graphics, portal selections, card orientation, synthetic video and CLI options. They do not start an OpenXR runtime or ask for desktop access. To build just the C++ panel without Qt or GStreamer, configure a separate build directory with `-DPTB_DESKTOP=OFF`.
+The tests cover grab and release, off-centre rotation, edge tilt, gesture changes, toolbar hits, two-hand scaling, tracking loss, placement limits, control graphics, portal selections, card orientation, synthetic video and CLI options. They do not start an OpenXR runtime or ask for desktop access. To build just the C++ panel without Qt or GStreamer, configure a separate build directory with `-DPTB_DESKTOP=OFF`.
 
 ### Try the card first
 

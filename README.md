@@ -18,9 +18,11 @@ The [KWin script](kwin/README.md) moves an already-open floating window between 
 
 ## Headset experiment · OpenXR
 
-[Past the Bezel · Spatial](xr/README.md#android-card) opens a resizable Quest Home window beside other apps. Tilt and rotate the video inside the window, or choose **Open in 3D** to grab and turn the entire panel with [hands](xr/README.md#hand-controls) or [Touch controllers](xr/README.md#touch-controls). Both views play the same local four-second clip. The moving dot and frame counter make playback failures visible.
+[Past the Bezel · Pivot](xr/README.md#android-card) opens a resizable Quest Home window beside other apps. Tilt and rotate the video inside the window, or choose **Open in 3D** to grab and turn the entire panel with [hands](xr/README.md#hand-controls) or [Touch controllers](xr/README.md#touch-controls). Both views play the same local four-second clip. The moving dot and frame counter make playback failures visible.
 
-The earlier Motion and Controls builds ran on a physical Quest 3. The [Spatial build](https://github.com/homer1990/past-the-bezel/actions/runs/53176529847) adds the Home window, hand gestures and three-axis rotation. These need a headset test. The [Linux viewer](xr/README.md#linux-viewer) can request a window or virtual output from the desktop and submit frames to a Linux OpenXR runtime such as WiVRn. Live capture is unverified. The Android app and Linux viewer run independently. Direct streaming between them is still ahead.
+The earlier Motion and Controls builds ran on a physical Quest 3. The [Pivot build](https://github.com/homer1990/past-the-bezel/actions/runs/53177613097) adds two-hand controls in 3D. Hold a point with one hand and use the other to rotate a corner, tilt an edge or resize from inside the video. The gestures and Home window still need a headset test.
+
+The [Linux viewer](xr/README.md#linux-viewer) can request a window or virtual output from the desktop and submit frames to a Linux OpenXR runtime such as WiVRn. Live capture is unverified. The Android app and Linux viewer run independently. Direct streaming between them is still ahead.
 
 ## Browser simulation
 
