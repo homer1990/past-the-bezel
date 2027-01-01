@@ -4,7 +4,8 @@ Can an app on the headset keep a window in place while you turn your head? This 
 
 | Build | Where the panel runs | What it can show |
 | --- | --- | --- |
-| [Home Check](#quest-home-window-test) | Quest Home | One upright test card, then three grids in separate child windows with requested angles. |
+| [Trio](#separate-home-panels) | Quest Home | Three Android activities with separate tasks and controls on each card. |
+| [Home Check](#quest-home-window-test) | Quest Home | Child windows with requested angles. The test headset limits this app to two tethered children. |
 | [Android card](#android-card) | Quest Home or the headset’s OpenXR runtime | A local video in a Home window or a 3D panel controlled with hands or Touch. |
 | [Linux viewer](#linux-viewer) | On a Linux OpenXR runtime, optionally connected to a headset by WiVRn | The static card, a selected window or a virtual output. |
 
@@ -13,6 +14,39 @@ Can an app on the headset keep a window in place while you turn your head? This 
 On January 1, 2027, the [Motion build](https://github.com/homer1990/past-the-bezel/actions/runs/53170664204) ran on a physical Quest 3. The tester saw movement and both orientation markers. The panel stayed put during head turns. The 30 FPS label describes the encoded clip. No frame rate, latency or tracking error was measured.
 
 The [Controls build](https://github.com/homer1990/past-the-bezel/actions/runs/53174280361) received a positive headset report. The [Spatial build](https://github.com/homer1990/past-the-bezel/actions/runs/53176529847) introduced Home and hand input. Pivot replaces the hand controls while keeping the Touch controller gestures. Host tests exercised the input, geometry, playback and return callback with simulated devices and software Vulkan. On Quest 3, the Pivot sliders rotated the image inside the Home window. The physical window remained level. Two-hand tracking still needs verification. The Linux viewer built on Fedora 45. Live portal capture and WiVRn delivery are unverified.
+
+## Separate Home panels
+
+**Past the Bezel · Trio 0.8** asks Quest Home to run A, B and C as three separate Android tasks. Every window has controls for the other two. There is no controller window to keep open.
+
+<p>
+  <img src="../docs/trio-a.png" width="32%" alt="Mint calibration card A">
+  <img src="../docs/trio-b.png" width="32%" alt="Coral calibration card B">
+  <img src="../docs/trio-c.png" width="32%" alt="Periwinkle calibration card C">
+</p>
+
+*Host previews of the [drawing code](home-panels/src/main/java/io/github/homer1990/pastthebezel/trio/TrioCard.java) using a Java2D stand-in. The controls and Home window borders are outside these images.*
+
+### Try Trio on Quest
+
+1. Download `ptb-quest-trio` from the [Trio build](https://github.com/homer1990/past-the-bezel/actions/runs/53182724659) while signed in to GitHub. Extract the ZIP. GitHub keeps the artifact for seven days. The app installs alongside Home Check and Pivot.
+2. With one authorized headset connected, run the following in the extracted folder.
+
+   ```sh
+   sha256sum -c ptb-quest-trio.apk.sha256 && adb install ptb-quest-trio.apk
+   ```
+
+3. Open **Past the Bezel · Trio** from **Unknown Sources**. On A choose **Open B**. On B choose **Open C**. Look for three different task numbers in the top right corners.
+4. Grab the white edge of B and move it away from Navigator. Check whether A and C stay put. Resize B. Each card should keep its own shape and controls.
+5. Choose **Close A** on A. Check whether B and C remain usable. On C choose **Open A** and check whether A comes back without replacing either of the others.
+
+If a task already exists, **Show** brings it forward. **Open** also checks for a minimized task before creating another one. If Home hides an older panel, check Navigator. [Quest Home can dock three windows at once](https://www.meta.com/en-gb/help/quest/542427545314119/), including other apps. Drag a panel away from Navigator to make space. Separate task numbers establish Android task identity. The move and close tests establish whether Home treats them independently.
+
+### Why change the launch path?
+
+A Quest 3 running Home Check reported a limit of two tethered child windows. That experiment supplies a parent token even in **Pose only** mode. Trio uses [Meta's multi-panel activity launch](https://developers.meta.com/vr/documentation/android-apps/features-overview/). It calls `startActivity` with `FLAG_ACTIVITY_LAUNCH_ADJACENT`, `FLAG_ACTIVITY_NEW_TASK` and `FLAG_ACTIVITY_MULTIPLE_TASK`. It never calls `addWindow` or supplies a parent token. Home controls placement. Trio cannot request pitch, yaw or roll through this launch path. The earlier APK is still useful for testing one child at a time.
+
+The [standalone Android project](home-panels) uses no native libraries or special permissions. Use JDK 17, Gradle 8.13, Android SDK Platform 35 and Build Tools 35.0.0. Run `gradle -p xr/home-panels assembleDebug` from the repository root. The APK goes under `xr/home-panels/build/outputs/apk/debug/`. The [workflow](../.github/workflows/quest-trio.yml) tests task tracking and recovery, checks the signed APK and verifies that the child-window API is absent. Physical behavior on Quest remains unverified.
 
 ## Quest Home window test
 
@@ -25,6 +59,8 @@ On Quest 3, the [0.6 build](https://github.com/homer1990/past-the-bezel/actions/
 *Host preview of the [card drawing code](home-probe/src/main/java/io/github/homer1990/pastthebezel/home/CardView.java) using a Java2D stand-in. Actual window placement needs a headset test.*
 
 ### Try it in Home
+
+**Quest 3 result.** Home reported a two-child limit in version 0.7. For an angle test, select **Pose only**, choose **Roll Z** and tap **Card 1**. Choose **Reverse angles** to request the opposite tilt for that one card. The three-card procedure below can hit the limit.
 
 1. While signed in to GitHub, download `ptb-quest-home-check` from the [Home Check build](https://github.com/homer1990/past-the-bezel/actions/runs/53181410692). Extract the ZIP. GitHub keeps this debug build for seven days.
 2. With one authorized Quest connected, run the following in the extracted directory.

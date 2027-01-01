@@ -18,7 +18,9 @@ The [KWin script](kwin/README.md) moves an already-open floating window between 
 
 ## Headset experiments
 
-[Past the Bezel · Home Check](xr/README.md#quest-home-window-test) first asks Quest Home to open one upright card. If the grid appears, **Test angles** requests three separate windows at −30°, 0° and +30°. **Reverse angles** tests whether the window borders follow the request. The [debug APK](https://github.com/homer1990/past-the-bezel/actions/runs/53181410692) installs alongside Pivot and Home Test. Physical placement is unverified.
+[Past the Bezel · Trio](xr/README.md#separate-home-panels) opens regular Quest Home panels with their own Android tasks. Open B from A and C from B. Can you drag B away, close A and still use both remaining panels? The [debug APK](https://github.com/homer1990/past-the-bezel/actions/runs/53182724659) installs alongside earlier builds. The headset test is pending.
+
+[Home Check](xr/README.md#quest-home-window-test) requests angles for child windows. The Quest 3 reported a limit of two tethered children. Trio explores independent movement and closing. Home chooses the angles of its panels.
 
 [Past the Bezel · Pivot](xr/README.md#android-card) opens a resizable Quest Home window beside other apps. Tilt and rotate the video inside the window, or choose **Open in 3D** to grab and turn the entire panel with [hands](xr/README.md#hand-controls) or [Touch controllers](xr/README.md#touch-controls). Both views play the same local four-second clip. The moving dot and frame counter make playback failures visible.
 
