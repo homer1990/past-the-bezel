@@ -55,19 +55,20 @@ public:
     float stripY() const { return -height()/2 - (0.015f + stripHeight/2) * width_; }
 
 private:
-    // The grab point is a fraction of panel width/height relative to the
-    // centre. Keeping it on the controller ray avoids snapping the window.
     enum class Target { panel, center, pause, home };
     struct Hit { float u, v, distance; Target target; };
     std::optional<Hit> hit(const XrPosef& aim, bool toolbar) const;
     void recenter(const XrPosef& head);
-    void moveHands(const Input& input, XrVector3f pivot, bool secondPressed);
-    void anchor(XrVector3f pivot);
+    void moveHands(const Input& input, bool secondPressed);
     void adjust(XrVector2f stick, float dt, const std::optional<XrPosef>& head);
     XrQuaternionf orientation_{0, 0, 0, 1};
     float width_ = 1.3f;
     XrVector3f position_{0, 0, -1.5f};
     std::optional<Hit> point_;
+    // Keep both starting points in LOCAL space. Turning or resizing the
+    // panel must never rotate or scale the offset between them.
+    XrVector3f grabCentre_{};
+    XrVector3f grabPoint_{};
     XrQuaternionf gripOffset_{0, 0, 0, 1};
     // Values captured once at the second pinch. Never integrate tracking noise.
     std::optional<Handle> handle_;

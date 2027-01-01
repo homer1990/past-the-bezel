@@ -50,6 +50,10 @@ XrVector3f forward(XrQuaternionf q) {
     return rotate(q, {0, 0, -1});
 }
 
+XrVector3f rayPoint(const XrPosef& aim, float distance) {
+    return along(aim.position, forward(aim.orientation), distance);
+}
+
 struct Projection { XrVector3f point; float distance; };
 
 // Work in the panel's own axes, including after a roll. The corner drag
@@ -89,6 +93,7 @@ XrPosef Placement::offset(float x, float y, float z) const {
 
 std::optional<XrPosef> Placement::cursor() const {
     if (!point_) return {};
+    if (grabbed()) return offset(0, 0, 0.002f);
     return offset(point_->u * width_, point_->v * height(), 0.002f);
 }
 
@@ -140,11 +145,7 @@ void Placement::adjust(XrVector2f stick, float dt, const std::optional<XrPosef>&
     }
 }
 
-void Placement::anchor(XrVector3f pivot) {
-    position_ = along(pivot, rotate(orientation_, {point_->u * width_, point_->v * height(), 0}), -1);
-}
-
-void Placement::moveHands(const Input& input, XrVector3f pivot, bool secondPressed) {
+void Placement::moveHands(const Input& input, bool secondPressed) {
     const auto& first = input.hands[owner_];
     const auto& other = input.hands[1 - owner_];
     if (!other.optical || !other.aim || !other.grip || !other.palm || !first.palm) {
@@ -161,15 +162,13 @@ void Placement::moveHands(const Input& input, XrVector3f pivot, bool secondPress
         const auto tool = toolAt(target->u, target->v);
         const auto separation = along(*other.palm, *first.palm, -1);
         if (tool == Tool::size && length(separation) < 0.08f) return;
-        if (tool == Tool::rotate && std::hypot(target->u - point_->u,
-                (target->v - point_->v) * height()/width_) < 0.06f) return;
         handle_ = Handle{tool, target->u, target->v, secondPressed};
         if (secondPressed) {
             startOrientation_ = orientation_;
             startSeparation_ = separation;
             startWidth_ = width_;
             const auto eye = input.head ? input.head->position : first.aim->position;
-            const auto view = rotate(inverse(orientation_), along(eye, pivot, -1));
+            const auto view = rotate(inverse(orientation_), along(eye, position_, -1));
             viewAngle_ = std::atan2(tool == Tool::tiltX ? -view.y : view.x, view.z);
         }
         return;
@@ -184,15 +183,15 @@ void Placement::moveHands(const Input& input, XrVector3f pivot, bool secondPress
     }
 
     if (tool == Tool::rotate) {
-        const auto sample = project(*other.aim, pivot, startOrientation_);
+        const auto sample = project(*other.aim, position_, startOrientation_);
         if (!sample) return;
         const auto& p = sample->point;
         if (std::hypot(p.x, p.y) < 0.04f * width_) {
-            handle_.reset(); // A ray through the pivot has no well-defined angle.
+            handle_.reset(); // A ray through the centre has no well-defined angle.
             return;
         }
-        const float x = (handle_->u - point_->u) * width_;
-        const float y = (handle_->v - point_->v) * height();
+        const float x = handle_->u * width_;
+        const float y = handle_->v * height();
         const float half = 0.5f * std::atan2(x*p.y - y*p.x, x*p.x + y*p.y);
         orientation_ = compose(startOrientation_, {0, 0, std::sin(half), std::cos(half)});
         return;
@@ -270,6 +269,8 @@ void Placement::update(const Input& input, float seconds) {
         if (pressed >= 0) {
             owner_ = pressed;
             const auto& hand = hands[owner_];
+            grabCentre_ = position_;
+            grabPoint_ = rayPoint(*hand.aim, point_->distance);
             if (!hand.optical) gripOffset_ = compose(inverse(hand.aim->orientation), orientation_);
         }
     }
@@ -280,15 +281,15 @@ void Placement::update(const Input& input, float seconds) {
         return;
     }
 
-    const auto pivot = along(active.aim->position, forward(active.aim->orientation), point_->distance);
+    // Translate by the first ray's displacement before sampling the other
+    // hand. Only the stick can change the distance along that ray.
+    const auto current = rayPoint(*active.aim, point_->distance);
+    position_ = along(grabCentre_, along(current, grabPoint_, -1), 1);
     if (active.optical) {
-        // First move the panel to the current ray before testing the other hand.
-        anchor(pivot);
-        moveHands(input, pivot, down[1 - owner_]);
+        moveHands(input, down[1 - owner_]);
     } else {
         orientation_ = compose(active.aim->orientation, gripOffset_);
     }
-    anchor(pivot);
 }
 
 } // namespace ptb

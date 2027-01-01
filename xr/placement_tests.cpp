@@ -21,6 +21,10 @@ void expect(bool success, const char* message) {
 
 bool near(float a, float b) { return std::abs(a - b) < 0.0001f; }
 
+bool near(XrVector3f a, XrVector3f b) {
+    return near(a.x, b.x) && near(a.y, b.y) && near(a.z, b.z);
+}
+
 ptb::Input pointing() {
     ptb::Input input;
     input.head = front;
@@ -50,8 +54,9 @@ void grabAndRelease() {
     input.hands[0].grip = 1;
     hand.stick = {1, 0};
     panel.update(input, step);
-    expect(near(panel.cursor()->position.x, 0.65f) && panel.width() > 1.3f,
-           "Other hand stole the grab or resizing slipped under the pointer");
+    expect(near(panel.pose().position, {0.4f, 0, -1.5f}) && panel.width() > 1.3f &&
+           panel.cursor() && near(panel.cursor()->position, {0.4f, 0, -1.498f}),
+           "Other hand stole the grab or resizing moved the centre marker");
     const auto placed = panel.pose();
     hand.grip = 0;
     hand.stick = {};
@@ -59,6 +64,30 @@ void grabAndRelease() {
     panel.update(input, step);
     expect(!panel.grabbed() && near(panel.pose().position.x, placed.position.x),
            "Release moved the panel");
+}
+
+void angledGrab() {
+    ptb::Placement panel;
+    auto input = pointing();
+    auto& hand = input.hands[1];
+    // At 1.5 m along (-0.6, 0, -0.8), this ray hits (0.1, 0.2, -1.5).
+    const XrPosef aim{{0, 0.31622777f, 0, 0.9486833f}, {1, 0.2f, -0.3f}};
+    hand.aim = aim;
+    panel.update(input, step);
+    hand.grip = 1;
+    panel.update(input, step);
+    expect(panel.grabbed() && near(panel.pose().position, {0, 0, -1.5f}), "Angled grab snapped");
+    hand.aim->orientation = front.orientation;
+    panel.update(input, step);
+    expect(near(panel.pose().position, {0.9f, 0, -1.8f}), "Ray motion lost the hit distance");
+    hand.aim = aim;
+    panel.update(input, step);
+    expect(near(panel.pose().position, {0, 0, -1.5f}), "Round trip drifted");
+    hand.stick = {0, 1};
+    panel.update(input, step);
+    const float travel = 1.25f * step;
+    expect(near(panel.pose().position, {-0.6f * travel, 0, -1.5f - 0.8f * travel}),
+           "Depth did not translate the centre along the ray");
 }
 
 void requireFreshGrip() {
@@ -139,23 +168,27 @@ void turnPanel() {
     panel.update(input, step);
     hand.grip = 1;
     panel.update(input, step);
-    // Rotate x to y, y to z and z to x. Keep the controller ray on the pivot.
+    // Rotate x to y, y to z and z to x. Keep the ray endpoint still.
     hand.aim = XrPosef{{0.5f, 0.5f, 0.5f, 0.5f}, {1.7f, 0.11f, -1.5f}};
     panel.update(input, step);
-    const auto p = panel.pose().position;
-    expect(near(p.x, 0.2f) && near(p.y, -0.09f) && near(p.z, -1.61f), "Pivot slipped");
+    expect(near(panel.pose().position, {0, 0, -1.5f}), "Controller rotation moved the centre");
     const auto cursor = panel.cursor();
-    expect(cursor && near(cursor->position.x, 0.202f) && near(cursor->position.y, 0.11f) &&
-           near(cursor->position.z, -1.5f), "Reticle left the rotated panel");
+    expect(cursor && near(cursor->position, {0.002f, 0, -1.5f}), "Marker left the rotated centre");
 
-    // Re-grab from its new front with the wrist in a different pose.
-    hand.grip = 0;
-    hand.aim = XrPosef{panel.pose().orientation, {p.x + 1, p.y, p.z}};
+    // Move the turned panel, then re-grab off-centre with a different wrist pose.
+    hand.aim->position = {2, -0.09f, -1.35f};
     panel.update(input, step);
+    const auto p = panel.pose().position;
+    expect(near(p, {0.3f, -0.2f, -1.35f}), "Rotated grab moved in panel axes");
+    hand.grip = 0;
+    hand.aim = XrPosef{{0, 0.70710678f, 0, 0.70710678f}, {p.x + 1, p.y + 0.32f, p.z - 0.14f}};
+    panel.update(input, step);
+    expect(panel.cursor() && near(panel.cursor()->position, {p.x + 0.002f, p.y + 0.32f, p.z - 0.14f}),
+           "Release did not restore the hit marker");
     hand.grip = 1;
     panel.update(input, step);
     expect(panel.grabbed() && near(panel.pose().orientation.w, 0.5f) &&
-           near(panel.pose().position.z, p.z), "Re-grab snapped or missed");
+           near(panel.pose().position, p), "Re-grab snapped or missed");
     hand.grip = 0;
     hand.aim->position = {p.x + 1, p.y + 0.31f, p.z + panel.stripY()};
     panel.update(input, step);
@@ -180,11 +213,12 @@ void resizeWithHands() {
     auto input = pointing();
     auto& right = input.hands[1];
     right.optical = true;
+    right.aim->position = {0.32f, 0.2f, -0.25f};
     right.palm = XrVector3f{0.2f, 0, 0};
     auto& left = input.hands[0];
     left = right;
     left.palm->x = -0.2f;
-    left.aim->position.x = -0.2f; // A second pinch in the interior selects size.
+    left.aim->position = {-0.2f, 0, 0}; // A second pinch in the interior selects size.
     panel.update(input, step);
     right.grip = 1;
     panel.update(input, step);
@@ -193,7 +227,8 @@ void resizeWithHands() {
     expect(panel.optical() && panel.grabbed() && near(panel.width(), 1.3f), "Pinch jumped");
     left.palm->x = -0.4f;
     panel.update(input, step);
-    expect(near(panel.width(), 1.95f), "Two-hand resize failed");
+    expect(near(panel.width(), 1.95f) && near(panel.pose().position, {0, 0, -1.5f}),
+           "Two-hand resize changed the centre or size incorrectly");
     left.aim.reset();
     panel.update(input, step);
     left.palm->x = -0.8f;
@@ -249,7 +284,7 @@ struct Pinches {
     }
 };
 
-void cornerPivot() {
+void cornerRotation() {
     for (int owner : {0, 1}) {
         for (float dx : {-1.f, 1.f}) for (float dy : {-1.f, 1.f}) {
             Pinches g(owner, 0.16f, -0.07f);
@@ -258,36 +293,39 @@ void cornerPivot() {
             expect(near(g.panel.pose().orientation.w, 1), "Single pinch rotated the panel");
             g.select(0.44f * dx, 0.44f * dy, Tool::rotate);
             auto& tip = g.second.aim->position;
-            // A quarter turn around an off-centre anchor with the second ray
-            // also crossing the starting panel boundary.
-            tip = {0.16f - (tip.y + 0.07f), -0.07f + (tip.x - 0.16f), tip.z};
+            // Quarter turn about the centre, beyond the starting bounds.
+            tip = {-tip.y, tip.x, tip.z};
             g.second.palm->z += 0.1f;
             g.tick();
             auto q = g.panel.pose().orientation;
             expect(near(q.x, 0) && near(q.y, 0) && near(q.z, 0.70710678f) &&
                    near(q.w, 0.70710678f), "Corner failed to isolate rotation");
-            auto pivot = g.panel.offset(0.16f, -0.07f, 0).position;
-            expect(near(pivot.x, 0.16f) && near(pivot.y, -0.07f) && near(pivot.z, -1.5f) &&
-                   near(g.panel.width(), 1.3f), "Rotating a corner moved the pivot or resized");
-            g.second.grip = 0;
+            expect(near(g.panel.pose().position, {0, 0, -1.5f}) &&
+                   near(g.panel.width(), 1.3f), "Rotating a corner translated or resized");
             g.first.aim->position.x += 0.15f;
+            tip.x += 0.15f;
+            g.tick();
+            expect(near(g.panel.pose().position, {0.15f, 0, -1.5f}) &&
+                   near(g.panel.pose().orientation.z, q.z), "Arc used the old centre after a move");
+            g.second.grip = 0;
             g.tick();
             expect(g.panel.grabbed() && near(g.panel.pose().orientation.z, q.z) &&
-                   near(g.panel.cursor()->position.x, 0.31f), "Rotation jumped on release");
+                   near(g.panel.cursor()->position.x, 0.15f), "Rotation jumped on release");
 
             // A side after a roll still tilts about the panel-local Y axis.
             g.select(0.45f, 0, Tool::tiltY);
             g.second.palm->z += 0.104f;
             g.tick();
-            const auto edge = g.panel.offset(0.65f, -0.07f, 0).position;
-            expect(near(edge.z, -1.5f + 0.49f*0.5f), "Tilt used world axes after roll");
+            const auto edge = g.panel.offset(0.65f, 0, 0).position;
+            expect(near(edge.z, -1.5f + 0.65f*0.5f) &&
+                   near(g.panel.pose().position, {0.15f, 0, -1.5f}), "Tilt lost local axes or centre");
         }
     }
 }
 
-void edgePivot() {
+void edgeTilt() {
     for (float sign : {-1.f, 1.f}) for (bool pitch : {true, false}) {
-        Pinches g(0);
+        Pinches g(0, 0.2f, -0.15f);
         const auto tool = pitch ? Tool::tiltX : Tool::tiltY;
         g.select(pitch ? 0 : sign*0.45f, pitch ? sign*0.45f : 0, tool);
         g.second.aim = front;
@@ -307,7 +345,8 @@ void edgePivot() {
                "Push did not reverse pull");
         g.second.palm->z += 1;
         g.tick();
-        expect(near(g.panel.pose().orientation.w, 0.79335334f), "Tilt limit failed");
+        expect(near(g.panel.pose().orientation.w, 0.79335334f) &&
+               near(g.panel.pose().position, {0, 0, -1.5f}), "Tilt limit ignored the centre");
         g.second.aim.reset();
         g.tick();
         g.second.aim = front;
@@ -316,6 +355,19 @@ void edgePivot() {
         expect(!g.panel.handle() && near(g.panel.pose().orientation.w, 0.79335334f),
                "Tracking recovery resumed a held pinch");
     }
+}
+
+void crossCentre() {
+    // A corner can be close to the first pinch. Only the centre is singular.
+    Pinches g(1, 0.57f, 0.31f);
+    g.select(0.44f, 0.44f, Tool::rotate);
+    g.second.aim = front;
+    g.tick();
+    expect(!g.panel.handle() && g.panel.grabbed(), "Crossing the centre did not cancel roll");
+    g.second.aim->position = {-0.57f, -0.31f, 0};
+    g.tick();
+    expect(!g.panel.handle() && near(g.panel.pose().orientation.w, 1),
+           "Roll resumed without a fresh pinch");
 }
 
 void missedPinch() {
@@ -391,12 +443,14 @@ void atlas() {
 
 int main() try {
     grabAndRelease();
+    angledGrab();
     requireFreshGrip();
     adjustAndReset();
     turnPanel();
     resizeWithHands();
-    cornerPivot();
-    edgePivot();
+    cornerRotation();
+    edgeTilt();
+    crossCentre();
     missedPinch();
     toolbar();
     atlas();

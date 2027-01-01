@@ -66,7 +66,7 @@ public final class PanelActivity extends Activity implements TextureView.Surface
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(NAVY);
         LinearLayout header = row();
-        TextView title = label("Past the Bezel", 26, PAPER);
+        TextView title = label("Hinge 3D · Video preview", 22, PAPER);
         header.addView(title, new LinearLayout.LayoutParams(0, MATCH_PARENT, 1));
         playback = button(paused ? "Resume" : "Pause", CORAL, v -> togglePlayback());
         Button reset = button("Reset", TILE, v -> {

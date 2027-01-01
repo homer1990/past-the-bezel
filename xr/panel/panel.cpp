@@ -446,7 +446,7 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
                 add(guide);
             }
             // On a three-layer runtime give the moving tool priority over
-            // the pivot marker. Both cursors use the same static atlas.
+            // the centre marker. Both cursors use the same static atlas.
             const auto handle = placement.handle();
             if (const auto cursor = placement.cursor(); cursor && (!handle || maxLayers >= 4)) {
                 pointer = strip;
