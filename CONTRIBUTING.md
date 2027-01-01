@@ -19,6 +19,10 @@ Describe the setup, what you tried, the expected result and what actually happen
 
 Keep pull requests focused on one observable change. A larger proposal is easier to discuss with a concrete example and a failure case. Put hardware-specific assumptions in the adapter that needs them and explain the fallback for other devices.
 
+## Test the KWin prototype
+
+See the [KWin instructions](kwin/README.md#tests) for offscreen Qt tests, an isolated Wayland round trip and manual checks with a second display. The QML controller and the browser model have separate test suites.
+
 ## Run the simulation
 
 Open `demo/index.html` directly. The browser reads the scripts next to the file. There is no package installation step.
@@ -29,6 +33,6 @@ Run the handoff model tests from the repository root with Node.js 22 or later.
 node --test tests/*.test.cjs
 ```
 
-For UI changes, also exercise the three steps in the [README](README.md#try-it-without-a-headset). Try cancelling a drag with Escape and unplugging the simulated headset while it owns the note. Make sure a late acknowledgement cannot pull the note away again.
+For UI changes, also exercise the steps in the [README](README.md#browser-simulation). Try cancelling a drag with Escape and unplugging the simulated headset while it owns the note. Make sure a late acknowledgement cannot pull the note away again.
 
 The repository uses [MPL-2.0](LICENSE). Please keep the license notice in source files and only submit work you can share under those terms.

@@ -1,0 +1,15 @@
+{
+    "KPackageStructure": "KWin/Script",
+    "KPlugin": {
+        "Id": "past-the-bezel",
+        "Name": "Past the Bezel",
+        "Description": "Send floating windows to other displays using cloud targets and recall them",
+        "Icon": "video-display",
+        "Version": "0.1.0",
+        "License": "MPL-2.0",
+        "Website": "https://github.com/homer1990/past-the-bezel",
+        "Authors": [{ "Name": "Past the Bezel contributors" }],
+        "EnabledByDefault": false
+    },
+    "X-Plasma-API": "declarativescript"
+}

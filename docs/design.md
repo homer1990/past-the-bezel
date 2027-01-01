@@ -1,6 +1,6 @@
 # A window, two rooms and a lost connection
 
-This is a proposal. Only the single-window handoff in the [browser simulation](../demo/index.html) is implemented. The terms below describe responsibilities. They can share a process in a small prototype.
+This is a proposal. The [KWin prototype](../kwin/README.md) explores placement and recovery on one desktop. The [browser simulation](../demo/index.html) models an acknowledgement from a remote viewer. The proposed network and XR components are still open design questions.
 
 ## What moves?
 
@@ -26,6 +26,18 @@ Keep the room service small. It needs a list of terminals, their capabilities, p
 The demo couples presentation and input for one user. **Hold first frame** keeps the transfer pending indefinitely so you can interrupt it. It has no real authorization, timeout or media stream. Its IDs last for one page session. Real peers would also need a session identity and an expiry so that a delayed message from an earlier connection cannot change state.
 
 Hard cases worth reproducing include a dialog opening as the window moves, a disappearing source monitor, a stuck modifier key, and a lock event between approval and first frame. If the application host goes away, a room server cannot recover its unsaved process state.
+
+## Station lifecycle
+
+A station may present windows, run applications, or do both. Its connection state belongs to the station. A window's lifetime belongs to the process on its host.
+
+1. **Online.** An eligible destination can accept a transfer. Each new transfer has its own ID.
+2. **Offline, still visible.** On loss of connectivity, reject input and cancel pending transfers that depend on the station. Show a grey, inactive entry for 15 seconds by default. Repeated loss notifications cannot extend this deadline. Other stations have independent deadlines.
+3. **Removed.** On expiry, remove that station's entry and any remaining remote placeholders. Leave running applications and local documents alone.
+
+If only a receiving display disconnects, recover the live window locally as soon as possible. A reconnect makes the display available again without sending windows back to it. When the application host disappears, mask the last frame. In the simulation, a quick return of the same host restores the note in place if its display is still available. After expiry, the note reopens at the desk. A real network client must confirm the same authenticated session, window identity and permissions before revealing any content. It must discard stale acknowledgements and never replay buffered input.
+
+KWin uses output add/remove events. The browser uses explicit disconnect buttons and an elapsed-time clock. Neither currently detects network outages. A future transport must decide when a silent connection counts as lost. That detection delay is separate from the time an offline entry remains visible.
 
 ## Where is the monitor?
 

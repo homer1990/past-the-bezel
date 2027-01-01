@@ -6,17 +6,37 @@ You're laying out a circuit board. You pull the schematic into the space above y
 
 ![A window moves from a desk monitor to a headset and then to a wall display. The application stays on its host.](docs/handoff.svg)
 
-**Project stage — design and an interactive simulation.** No headset client, desktop integration or network service exists yet. The initial test setup is KDE Plasma on Linux and a Quest 3. Other headsets, desktops and ordinary displays are part of the design from the start.
+## First prototype · KDE Plasma 6
 
-## Try it without a headset
+The [KWin script](kwin/README.md) moves an already-open floating window between displays on one Linux desktop. Drag the title bar toward a cloud, hold until it says **Release to send**, then let go. Use **Meta+Alt+Shift+B** to bring it back, even after another application gets focus.
+
+![The KWin strip shows an available display, a highlighted Virtual-1 ready to receive the window and an offline display in grey.](docs/kwin-targets.png)
+
+*The QML strip rendered offscreen with example display names.* The package and controller have been tested in isolation. Verification on a live Wayland desktop is pending. The script needs two existing outputs. It doesn't create a virtual monitor, capture pixels or connect to a headset.
+
+**[Build and try the KWin script](kwin/README.md)** · [Source archive](https://github.com/homer1990/past-the-bezel/archive/refs/heads/main.zip)
+
+## Browser simulation
 
 Download the [source archive](https://github.com/homer1990/past-the-bezel/archive/refs/heads/main.zip), extract it and open [`demo/index.html`](demo/index.html) in a browser. Everything runs locally. No build, account or server is needed.
 
 1. Edit the note on the desk monitor. Drag its title bar to the headset or select the destination with a click, tap or keyboard.
 2. Move the note to the wall display. Check that the edit came with it.
-3. Turn on **Hold first frame**, send the note to the headset again and disconnect it. Which display should keep the window? Now repeat with the headset already showing it.
+3. Choose **Hide after** and disconnect the desk. A grey placeholder replaces the note on the wall. Reconnect before the countdown ends, then repeat and let it expire.
+4. With the desk connected, try **Hold first frame** and send the note to the headset. Disconnect the headset before it accepts the move. Repeat with the headset already showing the note.
 
 The demo moves one text editor within a page. It models who has control while the next display gets ready. It doesn't capture your desktop, stream pixels or track a room. Edits last until you reload.
+
+## When a station drops
+
+The station turns grey immediately and disappears after 15 seconds by default. A disconnected target cannot receive input, even during the countdown. What happens to a window depends on which machine went away.
+
+| Lost connection | Immediate response | When the timer ends |
+| --- | --- | --- |
+| A display presenting an app | Disable the target. An available host can recover the live window immediately. | Remove the grey target. |
+| The computer running an app | Pause input and cover the content with a grey placeholder. | Remove the placeholder. The original process may still be running on the host. |
+
+The KWin script observes display changes. The browser simulates both cases. [Connection behavior](docs/design.md#station-lifecycle) explains reconnection and the limits of each experiment.
 
 ## What we want to explore
 
@@ -27,7 +47,7 @@ The demo moves one text editor within a page. It models who has control while th
 
 [Read the design notes](docs/design.md) for the proposed division of work between hosts, displays and the room server, including what happens when they disagree.
 
-## The first real experiment
+## Next experiment · a separate receiver
 
 Take **one already-open editor** on Linux, present it to a second client on a regular screen, then bring it back. Kill the client halfway through. Can we recover the same editor with its unsaved text, keyboard focus and dialogs intact, without exposing another window?
 
@@ -39,11 +59,9 @@ What if two people a thousand kilometres apart could point at the same component
 
 Take it outside and the question changes. [Who gets to put something in a public square?](docs/unrealnet.md#a-public-square-with-more-than-one-layer) What about [spaces visible only to software](docs/unrealnet.md#darkplaces)?
 
-## Join in
+## Development
 
-This is a spare-time project. [Open an issue](https://github.com/homer1990/past-the-bezel/issues/new) with a sketch, a counterexample or a result from your hardware. If you have a headset other than a Quest, we'd especially like to hear how you'd identify a physical screen and measure alignment drift.
-
-[Contributing](CONTRIBUTING.md) has a few small experiments, a test command and a suggested format for sharing results.
+The first hardware target is a Linux workstation and a Quest 3. The aim is to support other headsets and ordinary displays with the same handoff behavior. [Development notes](CONTRIBUTING.md) cover the tests and open experiments.
 
 ## License
 

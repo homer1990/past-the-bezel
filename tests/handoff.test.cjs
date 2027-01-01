@@ -94,3 +94,93 @@ test('desk and wall can trade ownership independently of headset connectivity', 
   assert.equal(h.acknowledge(back), true);
   assert.equal(h.current, 'desk');
 });
+
+test('headset loss returns the window immediately and removes the display at 15 seconds', () => {
+  const h = new Handoff();
+  h.acknowledge(h.request('xr'));
+  h.tick(700);
+  h.setHeadsetOnline(false);
+  assert.equal(h.current, 'desk');
+  assert.equal(h.remaining('xr'), 15);
+  h.tick(15699);
+  assert.equal(h.remaining('xr'), 1);
+  h.tick(15700);
+  assert.equal(h.remaining('xr'), 0);
+  assert.equal(h.request('xr'), null);
+  h.tick(0);
+  assert.equal(h.remaining('xr'), 0);
+  h.setHeadsetOnline(true);
+  assert.equal(h.remaining('xr'), null);
+  assert.equal(h.current, 'desk');
+});
+
+test('losing the host disables input on every display and invalidates outstanding moves', () => {
+  for (const display of ['desk', 'xr', 'wall']) {
+    const h = new Handoff();
+    if (display !== 'desk') h.acknowledge(h.request(display));
+    const pending = h.request(display === 'wall' ? 'xr' : 'wall');
+    assert.ok(pending);
+    assert.equal(h.setHostOnline(false), true);
+    assert.equal(h.current, null);
+    assert.equal(h.position, display);
+    assert.equal(h.pending, null);
+    assert.equal(h.request('wall'), null);
+    h.tick(14999);
+    assert.equal(h.setHostOnline(true), true);
+    assert.equal(h.acknowledge(pending), false);
+    h.tick(20000);
+    assert.equal(h.current, display);
+    assert.equal(h.remaining('desk'), null);
+  }
+});
+
+test('an expired host placeholder is removed and reconnect always starts at the desk', () => {
+  const h = new Handoff();
+  h.acknowledge(h.request('xr'));
+  h.setHostOnline(false);
+  h.tick(15000);
+  assert.equal(h.remaining('desk'), 0);
+  assert.equal(h.position, null);
+  assert.equal(h.current, null);
+  assert.equal(h.request('xr'), null);
+  h.setHostOnline(true);
+  assert.equal(h.current, 'desk');
+});
+
+test('two overlapping disconnects age independently and stale timers cannot reclaim focus', () => {
+  const h = new Handoff();
+  h.acknowledge(h.request('xr'));
+  h.setHostOnline(false);
+  h.tick(1000);
+  h.setHeadsetOnline(false);
+  assert.equal(h.current, null);
+  assert.equal(h.position, 'desk');
+  h.tick(15000);
+  assert.equal(h.position, null);
+  assert.equal(h.remaining('xr'), 1);
+  h.setHeadsetOnline(true);
+  assert.equal(h.current, null);
+  h.setHostOnline(true);
+  h.acknowledge(h.request('wall'));
+  h.tick(16000);
+  assert.equal(h.remaining('xr'), null);
+  assert.equal(h.current, 'wall');
+});
+
+test('the grace setting is bounded and applies only to new disconnects', () => {
+  const h = new Handoff();
+  for (const seconds of [0, 2, 4.5, '5', 61, NaN]) assert.equal(h.setGraceSeconds(seconds), false);
+  assert.equal(h.graceSeconds, 15);
+  assert.equal(h.setGraceSeconds(3), true);
+  h.setHostOnline(false);
+  h.tick(1000);
+  assert.equal(h.setGraceSeconds(60), true);
+  assert.equal(h.setHostOnline(false), false);
+  h.setHeadsetOnline(false);
+  h.tick(3000);
+  assert.equal(h.remaining('desk'), 0);
+  assert.equal(h.remaining('xr'), 58);
+  h.tick(90000);
+  assert.equal(h.remaining('xr'), 0);
+  assert.equal(h.position, null);
+});

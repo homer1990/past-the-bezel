@@ -39,6 +39,11 @@
             <div id="handle" title="Drag to move this window"><span aria-hidden="true">⠿</span> Bench notes <small>Unsaved</small></div>
             <textarea spellcheck="false" aria-label="Editable bench notes" autocomplete="off">Check pin 4 on the board.&#10;&#10;Next measurement…</textarea>
           </div>
+          <div id="placeholder" hidden>
+            <strong>Desk computer offline</strong>
+            <span>Note hidden for privacy</span>
+            <small id="countdown"></small>
+          </div>
         </div>
       </article>
       <article data-id="xr">
@@ -54,11 +59,26 @@
         </div>
       </article>
     </section>
-    <section id="controls" aria-label="Simulate a transfer failure">
-      <div><h2>Interrupt a handoff</h2>
-      <p>Hold the first frame, send the note to the headset, then disconnect it.</p></div>
-      <label><input id="hold" type="checkbox" autocomplete="off"> Hold first frame</label>
-      <button id="link">Disconnect headset</button>
+    <section id="controls" aria-label="Simulate a connection failure">
+      <div class="explanation"><h2>Try a disconnect</h2>
+        <p>The desk computer runs the editor. The headset only displays it.</p>
+      </div>
+      <div class="settings">
+        <label><input id="hold" type="checkbox" autocomplete="off"> Hold first frame</label>
+        <label>Hide after
+          <select id="grace" autocomplete="off" title="Applies to the next disconnect">
+            <option value="3">3 s</option>
+            <option value="5">5 s</option>
+            <option value="15" selected>15 s</option>
+            <option value="30">30 s</option>
+            <option value="60">60 s</option>
+          </select>
+        </label>
+      </div>
+      <div class="links">
+        <button id="link">Disconnect headset</button>
+        <button id="host">Disconnect desk</button>
+      </div>
     </section>
     <section id="status" aria-label="Current state" role="status">
       <div><small>Input</small><strong id="owner">Desk monitor</strong></div>
