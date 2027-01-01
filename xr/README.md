@@ -4,7 +4,7 @@ Can an app on the headset keep a window in place while you turn your head? This 
 
 | Build | Where the panel runs | What it can show |
 | --- | --- | --- |
-| [Home Test](#quest-home-window-test) | Quest Home | Three identical grids in separate child windows with requested angles. |
+| [Home Check](#quest-home-window-test) | Quest Home | One upright test card, then three grids in separate child windows with requested angles. |
 | [Android card](#android-card) | Quest Home or the headset’s OpenXR runtime | A local video in a Home window or a 3D panel controlled with hands or Touch. |
 | [Linux viewer](#linux-viewer) | On a Linux OpenXR runtime, optionally connected to a headset by WiVRn | The static card, a selected window or a virtual output. |
 
@@ -16,7 +16,9 @@ The [Controls build](https://github.com/homer1990/past-the-bezel/actions/runs/53
 
 ## Quest Home window test
 
-**Past the Bezel · Home Test 0.6** asks Horizon OS to rotate three whole child windows while another app stays open next to them. It runs in a regular Android activity. Each window gets an identical 640 × 400 grid. The app draws every grid upright and never transforms the pixels. It has no immersive activity, passthrough, streaming or custom gestures. Pivot stays installed separately.
+**Past the Bezel · Home Check 0.7** tests whether Horizon OS will place a child window and honor a requested angle. The app draws the same upright grid in each window and never transforms the pixels. It has no immersive activity, passthrough, streaming or custom gestures. It installs alongside Pivot and Home Test 0.6.
+
+On Quest 3, the [0.6 build](https://github.com/homer1990/past-the-bezel/actions/runs/53180142549) opened its controls but reported `RuntimeException · Adding window failed` for every combination tried. All modes passed a null Android host input token to [SurfaceControlViewHost](https://developer.android.com/reference/android/view/SurfaceControlViewHost). [Android can reject that during view attachment](https://android.googlesource.com/platform/frameworks/base/+/master/services/core/java/com/android/server/wm/Session.java#903), before the request reaches Meta. The old diagnostic omitted the nested error, so the cause on that headset is unconfirmed. Version 0.7 obtains the input token from the attached parent, reports the failing step and preserves the cause chain.
 
 ![Upright calibration card with a rectangular border, four corner marks, a vertical arrow and a level crosshair](../docs/home-card.png)
 
@@ -24,14 +26,14 @@ The [Controls build](https://github.com/homer1990/past-the-bezel/actions/runs/53
 
 ### Try it in Home
 
-1. While signed in to GitHub, download `ptb-quest-home` from the [Home Test build](https://github.com/homer1990/past-the-bezel/actions/runs/53180142549). Extract the ZIP. GitHub keeps this debug build for seven days.
+1. While signed in to GitHub, download `ptb-quest-home-check` from the [Home Check build](https://github.com/homer1990/past-the-bezel/actions/runs/53181410692). Extract the ZIP. GitHub keeps this debug build for seven days.
 2. With one authorized Quest connected, run the following in the extracted directory.
 
    ```sh
-   sha256sum -c ptb-quest-home.apk.sha256 && adb install ptb-quest-home.apk
+   sha256sum -c ptb-quest-home-check.apk.sha256 && adb install ptb-quest-home-check.apk
    ```
 
-3. Open **Past the Bezel · Home Test** from **Unknown Sources**. Leave a second Home app visible for reference. On launch the app selects **Roll Z** and **Pose only** and requests −30°, 0° and +30°. Look for the full white corners of each card.
+3. Open **Past the Bezel · Home Check** from **Unknown Sources**. Look for an upright card on the right. **Check one** starts this test again. First, **Surface** supplies an embedded view. On failure, **Activity** automatically tries the same placement with a separate Android activity, skipping the embedded view. Each attempt can take up to 10 seconds. If neither succeeds, save the report below. If a grid appears, tap **Test angles** to request −30°, 0° and +30° with the selected content type.
 4. Choose **Reverse angles**. The app removes the cards and requests new ones at the same positions, with opposite angles. Check whether the outer borders swap slopes while the middle one stays level. If the windows move between attempts, tap **Card 1** and use **Reverse angles** to repeat the test with just that card.
 5. Select **All 0°**, then **Place three** to compare. Try **Tilt X** for top-to-bottom tilt and **Tilt Y** for side-to-side tilt. Tap **Place three** after each selection. Move your head a little to judge depth.
 6. If the cards stay level, overlap or fail, select **Roll Z** again. Try **Pose + anchors**, then **Anchors only**. Tap **Place three** each time. These anchors attach the cards to the left, top and right edges of the parent window. **Anchors only** omits the angle, 3D position and physical bounds. Tap a single card if there appears to be a limit on simultaneous windows. **Clear** removes the cards and retries any failed removals.
@@ -40,6 +42,9 @@ The [Controls build](https://github.com/homer1990/past-the-bezel/actions/runs/53
 
 | Observation | Interpretation |
 | --- | --- |
+| **Android host token** or **Android setView** | Android could not prepare the surface. No placement request went to Home for that attempt. Check the Activity result. |
+| **Surface** fails and **Activity** creates a visible grid | Home can place a child activity. Use Activity for the angle test. |
+| **Meta addWindow** or a numbered error | The placement call was reached. Include the exact result for each content type. |
 | The outer borders reverse with the requested angles | Evidence that Home honors that axis on this OS build. Check the other axes independently. |
 | **Created** with no visible change on reversal | Home returned a window token. The result alone tells us nothing about the applied angle. |
 | **Created** but some cards are missing | Check for overlap or clipping by requesting one card at a time. |
@@ -50,13 +55,15 @@ The [window code](home-probe/src/main/java/io/github/homer1990/pastthebezel/home
 
 **OpenXR** reports how many of `XR_EXT_spatial_container` and `XR_EXT_spatial_container_self_rendering` the loader advertises. **Show list** includes all advertised extensions and any error. **Scan again** retries the query. The [probe](home-probe/src/main/cpp/probe.cpp) never creates an OpenXR instance or session. An unknown result means the query failed. Neither the extension count nor the Home placement result predicts the other.
 
-To share a result, include the axis, mode, visible card count, what changed on reversal and the OpenXR summary. The following command limits the log to this probe. Review it before sharing.
+The debug APK writes the current session to its private app directory. After the check finishes, read the short report before reopening the app. It includes the OS API versions, app permission, OpenXR summary and individual placement results. The next session replaces it. Review it before sharing.
 
 ```sh
-adb logcat -d -s PtbHome
+adb exec-out run-as io.github.homer1990.pastthebezel.homecheck cat files/home-test.txt
 ```
 
-### Build Home Test
+If the headset blocks `run-as`, the status at the top of the control panel includes both attempts when the first failed. Record that text and how many cards you saw. For an angle test, also note what changed on reversal. The full extension list remains available in **Show list** and via `adb logcat -d -s PtbHome`.
+
+### Build Home Check
 
 Use JDK 17, Gradle 8.13, Android SDK Platform 35, Build Tools 35.0.0, NDK 27.2.12479018 and SDK CMake 3.22.1. From the repository root, run `gradle -p xr/home-probe assembleDebug`. The output is under `xr/home-probe/build/outputs/apk/debug/`. The [workflow](../.github/workflows/quest-home.yml) checks 72 angle and placement combinations, builds the APK and verifies its signature, launch category, permissions and native libraries.
 

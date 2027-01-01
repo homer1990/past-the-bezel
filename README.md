@@ -18,11 +18,11 @@ The [KWin script](kwin/README.md) moves an already-open floating window between 
 
 ## Headset experiments
 
-[Past the Bezel · Home Test](xr/README.md#quest-home-window-test) asks Quest Home to place three separate windows at −30°, 0° and +30°. Each gets the same upright grid. **Reverse angles** tests whether the window borders follow the request. The [debug APK](https://github.com/homer1990/past-the-bezel/actions/runs/53180142549) installs alongside Pivot. Physical placement is unverified.
+[Past the Bezel · Home Check](xr/README.md#quest-home-window-test) first asks Quest Home to open one upright card. If the grid appears, **Test angles** requests three separate windows at −30°, 0° and +30°. **Reverse angles** tests whether the window borders follow the request. The [debug APK](https://github.com/homer1990/past-the-bezel/actions/runs/53181410692) installs alongside Pivot and Home Test. Physical placement is unverified.
 
 [Past the Bezel · Pivot](xr/README.md#android-card) opens a resizable Quest Home window beside other apps. Tilt and rotate the video inside the window, or choose **Open in 3D** to grab and turn the entire panel with [hands](xr/README.md#hand-controls) or [Touch controllers](xr/README.md#touch-controls). Both views play the same local four-second clip. The moving dot and frame counter make playback failures visible.
 
-The earlier Motion and Controls builds ran on a physical Quest 3. The [Pivot build](https://github.com/homer1990/past-the-bezel/actions/runs/53177613097) adds two-hand controls in 3D. Hold a point with one hand and use the other to rotate a corner, tilt an edge or resize from inside the video. In Home, a Quest 3 tester saw the image turn inside a level rectangle. Home Test investigates whether the entire window can turn. The two-hand gestures still need a headset test.
+The earlier Motion and Controls builds ran on a physical Quest 3. The [Pivot build](https://github.com/homer1990/past-the-bezel/actions/runs/53177613097) adds two-hand controls in 3D. Hold a point with one hand and use the other to rotate a corner, tilt an edge or resize from inside the video. In Home, a Quest 3 tester saw the image turn inside a level rectangle. The two-hand gestures still need a headset test.
 
 The [Linux viewer](xr/README.md#linux-viewer) can request a window or virtual output from the desktop and submit frames to a Linux OpenXR runtime such as WiVRn. Live capture is unverified. The Android app and Linux viewer run independently. Direct streaming between them is still ahead.
 
