@@ -14,13 +14,24 @@ Can an app on the headset keep a window in place while you turn your head? This 
 
 On January 1, 2027, the [Motion build](https://github.com/homer1990/past-the-bezel/actions/runs/53170664204) ran on a physical Quest 3. The tester saw movement and both orientation markers. The panel stayed put during head turns. The 30 FPS label describes the encoded clip. No frame rate, latency or tracking error was measured.
 
-The [Controls build](https://github.com/homer1990/past-the-bezel/actions/runs/53174280361) received a positive headset report. The [Spatial build](https://github.com/homer1990/past-the-bezel/actions/runs/53176529847) introduced Home and hand input. [Pivot](https://github.com/homer1990/past-the-bezel/actions/runs/53177613097) replaced the hand controls while keeping the Touch controller gestures. Host tests exercised the input, geometry, playback and return callback with simulated devices and software Vulkan. On Quest 3, the Pivot sliders rotated the image inside the Home window. The physical window remained level. Two-hand tracking still needs verification. The Linux viewer built on Fedora 45. Live portal capture and WiVRn delivery are unverified.
+The [Controls build](https://github.com/homer1990/past-the-bezel/actions/runs/53174280361) received a positive headset report. The [Spatial build](https://github.com/homer1990/past-the-bezel/actions/runs/53176529847) introduced Home and hand input. [Pivot](https://github.com/homer1990/past-the-bezel/actions/runs/53177613097) replaced the hand controls while keeping the Touch controller gestures. Host tests exercised the input, geometry, playback and return callback with simulated devices and software Vulkan. On Quest 3, the Pivot sliders rotated the image inside the Home window. The physical window remained level. The Linux viewer built on Fedora 45. Live portal capture and WiVRn delivery are unverified.
 
-The Quest 3 tester confirmed that Trio’s windows appeared and could be moved. Closing and reopening tasks independently still needs verification. Both Hinge builds passed automated tests. The new gestures and linked display need a headset test.
+The Quest 3 tester confirmed that Trio’s windows appeared and could be moved. Closing and reopening tasks independently still needs verification. Both Hinge builds passed automated tests.
+
+**Quest 3 field test · January 2, 2027**
+
+| Build | Observation |
+| --- | --- |
+| Hinge 0.9 in Quest Home | The linked grid appeared. It stayed level and in place in both **Pose only** and **Right edge**. The app showed no error. |
+| Hinge 3D 0.9 in OpenXR | The tester reported that the window controls worked well in the app’s immersive space. |
 
 ## Hinge window controls
 
 **Past the Bezel · Hinge 0.9** opens three independent Home panels like Trio. Use Home’s white edge to move A, B or C. For the angle test, A controls a separate linked display. B and C can stay closed. This app stays in Home.
+
+Both **Pose only** and **Right edge** request a 3D pose and bounds when creating the grid. **Right edge** also supplies an anchor. Neither mode tests live layout changes on the existing window. The [Home layout guide](https://developers.meta.com/vr/documentation/android-apps/meta-vr-layout-anchors/) describes relative positioning and leaves final placement to Horizon OS.
+
+### Reproduce the Home test
 
 1. Sign in to GitHub and download `ptb-quest-hinge` from the [Home build](https://github.com/homer1990/past-the-bezel/actions/runs/53216949309). Extract the ZIP and run the following in that folder with one authorized headset connected.
 

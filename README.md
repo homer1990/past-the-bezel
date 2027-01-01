@@ -18,11 +18,11 @@ The [KWin script](kwin/README.md) moves an already-open floating window between 
 
 ## Headset experiments
 
-[Hinge 0.9](xr/README.md#hinge-window-controls) keeps the three movable Quest Home panels from [Trio](xr/README.md#separate-home-panels). On panel A, choose **Angle pad** to open one linked grid. Drag inside the pad to move the grid’s center. Try **Roll Z** at −30° and +30° and compare the outer edges of the linked grid. Home decides which placement requests to honor. [Get the Home build](https://github.com/homer1990/past-the-bezel/actions/runs/53216949309).
+[Hinge 0.9](xr/README.md#hinge-window-controls) keeps the three movable Quest Home panels from [Trio](xr/README.md#separate-home-panels). On Quest 3, **Angle pad** opened a separate grid. It stayed level and in place in both modes, with no error on screen. [Get the Home build](https://github.com/homer1990/past-the-bezel/actions/runs/53216949309).
 
 [Hinge 3D 0.9](xr/README.md#android-card) lets you grab the whole panel with [hands](xr/README.md#hand-controls) or [Touch controllers](xr/README.md#touch-controls) after selecting **Open in 3D**. The first hand moves the center. The second can rotate a corner, tilt an edge or resize from inside the video. The regular Home sliders adjust the image inside the frame. Both views play the same local four-second clip. [Get the 3D build](https://github.com/homer1990/past-the-bezel/actions/runs/53217025508).
 
-On Quest 3, Trio’s panels appeared and could be moved. [Home Check](xr/README.md#quest-home-window-test) encountered a two-child limit. Both Hinge builds still need headset tests.
+On Quest 3, Trio’s panels appeared and could be moved. [Home Check](xr/README.md#quest-home-window-test) encountered a two-child limit. The tester reported that Hinge 3D’s window controls worked in the immersive session. [Quest 3 test results](xr/README.md#what-has-been-tested).
 
 The [Linux viewer](xr/README.md#linux-viewer) can request a window or virtual output from the desktop and submit frames to a Linux OpenXR runtime such as WiVRn. Live capture is unverified. The Android app and Linux viewer run independently. Direct streaming between them is still ahead.
 
