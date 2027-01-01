@@ -26,6 +26,7 @@ public:
     bool visible() const;
     void setResumed(bool resumed);
     bool paused() const;
+    bool requestedHome() const;
     void* openSurface();
     void closeSurface() noexcept;
     void presentSurface();

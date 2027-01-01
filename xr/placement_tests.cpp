@@ -131,12 +131,123 @@ void adjustAndReset() {
     expect(!panel.paused(), "Two simultaneous presses toggled twice");
 }
 
+void turnPanel() {
+    ptb::Placement panel;
+    auto input = pointing();
+    auto& hand = input.hands[1];
+    hand.aim->position = {0.2f, 0.11f, 0};
+    hand.optical = true;
+    hand.rotation = front.orientation;
+    panel.update(input, step);
+    hand.grip = 1;
+    panel.update(input, step);
+    // Rotate x to y, y to z and z to x. Keep the optical ray fixed.
+    hand.rotation = XrQuaternionf{0.5f, 0.5f, 0.5f, 0.5f};
+    panel.update(input, step);
+    const auto p = panel.pose().position;
+    expect(near(p.x, 0.2f) && near(p.y, -0.09f) && near(p.z, -1.61f), "Pivot slipped");
+    const auto cursor = panel.cursor();
+    expect(cursor && near(cursor->position.x, 0.202f) && near(cursor->position.y, 0.11f) &&
+           near(cursor->position.z, -1.5f), "Reticle left the rotated panel");
+
+    // Re-grab from its new front with the wrist in a different pose.
+    hand.grip = 0;
+    hand.rotation = front.orientation;
+    hand.aim = XrPosef{panel.pose().orientation, {p.x + 1, p.y, p.z}};
+    panel.update(input, step);
+    hand.grip = 1;
+    panel.update(input, step);
+    expect(panel.grabbed() && near(panel.pose().orientation.w, 0.5f) &&
+           near(panel.pose().position.z, p.z), "Re-grab snapped or missed");
+    hand.grip = 0;
+    hand.aim->position = {p.x + 1, p.y + 0.31f, p.z + panel.stripY()};
+    panel.update(input, step);
+    hand.grip = 1;
+    panel.update(input, step);
+    expect(panel.paused() && !panel.grabbed(), "Rotated pause button missed");
+
+    // Controller aim supplies the wrist rotation when there is no palm.
+    panel = {};
+    input = pointing();
+    panel.update(input, step);
+    hand.grip = 1;
+    panel.update(input, step);
+    hand.aim->orientation = {0.2f, 0.3f, 0.1f, std::sqrt(0.86f)};
+    panel.update(input, step);
+    const auto q = panel.pose().orientation;
+    expect(near(q.x, 0.2f) && near(q.y, 0.3f) && near(q.z, 0.1f), "Controller axes lost");
+}
+
+void resizeWithHands() {
+    ptb::Placement panel;
+    auto input = pointing();
+    auto& right = input.hands[1];
+    right.optical = true;
+    right.palm = XrVector3f{0.2f, 0, 0};
+    auto& left = input.hands[0];
+    left = right;
+    left.palm->x = -0.2f;
+    left.aim->position.x = -1; // Only the first pinch needs to hit the panel.
+    panel.update(input, step);
+    right.grip = 1;
+    panel.update(input, step);
+    left.grip = 1;
+    panel.update(input, step);
+    expect(panel.optical() && panel.grabbed() && near(panel.width(), 1.3f), "Pinch jumped");
+    left.palm->x = -0.4f;
+    panel.update(input, step);
+    expect(near(panel.width(), 1.95f), "Two-hand resize failed");
+    left.aim.reset();
+    panel.update(input, step);
+    left.palm->x = -0.8f;
+    left.aim = front;
+    panel.update(input, step);
+    expect(near(panel.width(), 1.95f) && panel.grabbed(), "Stale second pinch");
+    right.optical = false;
+    panel.update(input, step);
+    expect(!panel.grabbed(), "Controller inherited an optical grab");
+    right.optical = true;
+    right.center = true;
+    panel.update(input, step);
+    expect(!panel.grabbed() && near(panel.width(), 1.3f), "Hand recenter failed");
+}
+
+void toolbar() {
+    ptb::Placement panel;
+    auto input = pointing();
+    auto& hand = input.hands[1];
+    auto press = [&](float pixel) {
+        hand.aim = panel.offset((pixel/1280 - 0.5f) * panel.width(), panel.stripY(), 1);
+        hand.grip = 0;
+        panel.update(input, step);
+        hand.grip = 1;
+        panel.update(input, step);
+        panel.update(input, step);
+        expect(!panel.grabbed(), "Button turned into a drag");
+    };
+    input.toolbar = false;
+    press(1160);
+    input.toolbar = true;
+    press(1053);
+    expect(!panel.requestedHome() && !panel.paused(), "Invisible button activated");
+    press(940);
+    expect(panel.paused(), "Pause did not latch");
+    press(940);
+    expect(!panel.paused(), "Resume failed");
+    input.head->position.y = 0.7f;
+    press(730);
+    expect(near(panel.pose().position.y, 0.7f), "Center button failed");
+    press(1160);
+    expect(panel.requestedHome(), "Home button failed");
+}
+
 void atlas() {
     const auto pixels = ptb::hintAtlas();
     expect(pixels.size() == ptb::Panel::bytes, "Atlas extent");
     const auto alpha = [&](int x, int y) { return pixels[(y*ptb::Panel::width + x)*4 + 3]; };
     expect(alpha(32,224) == 0 && alpha(96,224) == 255, "Hover and grip must be distinct");
-    expect(alpha(0,0) == 0 && alpha(640,48) && alpha(640,144) && !alpha(640,300), "Strip alignment");
+    expect(alpha(0,0) == 0 && alpha(640,48) && alpha(640,144) &&
+           alpha(640,304) && alpha(640,400) && !alpha(640,550), "Strip alignment");
 }
 } // namespace
 
@@ -144,6 +255,9 @@ int main() try {
     grabAndRelease();
     requireFreshGrip();
     adjustAndReset();
+    turnPanel();
+    resizeWithHands();
+    toolbar();
     atlas();
     std::cout << "Panel placement and controls passed.\n";
     return 0;

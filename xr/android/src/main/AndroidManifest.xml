@@ -1,21 +1,43 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: MPL-2.0 -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:metavr="http://schemas.meta.com/metavr-sdk">
+    <metavr:uses-metavr-sdk metavr:minSdkVersion="69" metavr:targetSdkVersion="207" />
     <uses-feature android:name="android.hardware.vr.headtracking"
         android:version="1" android:required="true" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
-    <application android:label="Past the Bezel · Controls"
-        android:hasCode="false" android:allowBackup="false"
-        android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+    <uses-feature android:name="oculus.software.handtracking" android:required="false" />
+    <uses-permission android:name="com.oculus.permission.HAND_TRACKING" />
+
+    <application android:label="Past the Bezel · Spatial"
+        android:allowBackup="false" android:hardwareAccelerated="true"
+        android:theme="@android:style/Theme.Material.NoActionBar">
         <meta-data android:name="com.oculus.supportedDevices" android:value="quest3" />
-        <activity android:name="android.app.NativeActivity"
+        <activity android:name="io.github.homer1990.pastthebezel.card.PanelActivity"
+            android:exported="true" android:resizeableActivity="true"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode">
+            <layout android:defaultWidth="1024dp" android:defaultHeight="700dp"
+                android:minWidth="400dp" android:minHeight="460dp" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="com.oculus.intent.category.2D" />
+                <category android:name="com.oculus.intent.category.VR_HOME_LAUNCHER" />
+                <category android:name="com.oculus.intent.category.OVERLAY_LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name="io.github.homer1990.pastthebezel.card.SpatialActivity"
             android:exported="true" android:launchMode="singleTask"
+            android:taskAffinity="${applicationId}.immersive"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
             android:screenOrientation="landscape" android:resizeableActivity="false"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode">
             <meta-data android:name="android.app.lib_name" android:value="ptb_card" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="org.khronos.openxr.intent.category.IMMERSIVE_HMD" />
                 <category android:name="com.oculus.intent.category.VR" />
             </intent-filter>

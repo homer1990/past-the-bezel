@@ -10,9 +10,9 @@
 
 namespace ptb {
 
-// Top-down 1280 × 720 sRGB RGBA with straight alpha. The two 1280 × 96
-// strips at y=0 and 96 say Pause and Resume. The 64 × 64 cursors at
-// (0,192) and (64,192) indicate hover and grab.
+// Top-down 1280 × 720 sRGB RGBA with straight alpha. Controller strips start at
+// y=0 and 96, hand strips at y=256 and 352 (Pause and Resume respectively).
+// The 64 × 64 cursors at (0,192) and (64,192) indicate hover and grab.
 std::vector<std::uint8_t> hintAtlas();
 
 } // namespace ptb

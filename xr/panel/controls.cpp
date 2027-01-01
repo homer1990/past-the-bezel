@@ -16,7 +16,6 @@ namespace ptb::detail {
 
 Controls::~Controls() {
     for (auto space : rays_) if (space) xrDestroySpace(space);
-    if (view_) xrDestroySpace(view_);
     if (set_) xrDestroyActionSet(set_); // Also destroys the actions it owns.
 }
 
@@ -65,10 +64,6 @@ void Controls::open(XrInstance instance, XrSession session) {
     profile.suggestedBindings = bindings.data();
     check(xrSuggestInteractionProfileBindings(instance, &profile), "Bind Touch controllers");
 
-    XrReferenceSpaceCreateInfo view{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
-    view.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
-    view.poseInReferenceSpace.orientation.w = 1;
-    check(xrCreateReferenceSpace(session, &view, &view_), "Create viewer space");
     for (int i = 0; i < 2; ++i) {
         XrActionSpaceCreateInfo ray{XR_TYPE_ACTION_SPACE_CREATE_INFO};
         ray.action = aim_;
@@ -82,6 +77,15 @@ void Controls::open(XrInstance instance, XrSession session) {
     check(xrAttachSessionActionSets(session, &attach), "Attach panel controls");
 }
 
+std::optional<XrPosef> locateTracked(XrSpace space, XrSpace local, XrTime time) {
+    XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
+    constexpr auto tracked = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT |
+                             XR_SPACE_LOCATION_POSITION_TRACKED_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
+    if (xrLocateSpace(space, local, time, &location) != XR_SUCCESS ||
+        (location.locationFlags & tracked) != tracked) return {};
+    return location.pose;
+}
+
 std::optional<Input> Controls::read(XrSession session, XrSpace local, XrTime time) const {
     XrActiveActionSet active{set_, XR_NULL_PATH};
     XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};
@@ -89,17 +93,7 @@ std::optional<Input> Controls::read(XrSession session, XrSpace local, XrTime tim
     sync.activeActionSets = &active;
     if (xrSyncActions(session, &sync) != XR_SUCCESS) return {};
 
-    auto locate = [local, time](XrSpace space) -> std::optional<XrPosef> {
-        XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
-        constexpr auto tracked = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT |
-                                 XR_SPACE_LOCATION_POSITION_TRACKED_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
-        if (xrLocateSpace(space, local, time, &location) != XR_SUCCESS ||
-            (location.locationFlags & tracked) != tracked) return {};
-        return location.pose;
-    };
-
     Input input;
-    input.head = locate(view_);
     for (int i = 0; i < 2; ++i) {
         auto& hand = input.hands[i];
         XrActionStateGetInfo get{XR_TYPE_ACTION_STATE_GET_INFO};
@@ -116,7 +110,7 @@ std::optional<Input> Controls::read(XrSession session, XrSpace local, XrTime tim
         XrActionStatePose pose{XR_TYPE_ACTION_STATE_POSE};
         get.action = aim_;
         if (xrGetActionStatePose(session, &get, &pose) != XR_SUCCESS || !pose.isActive) continue;
-        hand.aim = locate(rays_[i]);
+        hand.aim = locateTracked(rays_[i], local, time);
         if (!hand.aim) continue;
         XrActionStateFloat grip{XR_TYPE_ACTION_STATE_FLOAT};
         get.action = grab_;

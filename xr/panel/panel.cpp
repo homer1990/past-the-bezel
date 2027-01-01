@@ -7,6 +7,7 @@
 #include "vulkan.hpp"
 #ifdef XR_USE_PLATFORM_ANDROID
 #include "controls.hpp"
+#include "hands.hpp"
 #include "hints.hpp"
 #include <android/log.h>
 #endif
@@ -48,7 +49,14 @@ struct Panel::Impl {
     bool stopping = false;
 #ifdef XR_USE_PLATFORM_ANDROID
     std::optional<detail::Controls> controls;
+    std::optional<detail::Hands> hands;
+    bool handExtensions = false;
+    XrSpace view{};
     Placement placement;
+    void cancelInput() {
+        if (hands) hands->cancel();
+        placement.cancelGrab();
+    }
     bool focused = false;
     bool resumed = true;
     bool visible = false;
@@ -76,7 +84,9 @@ struct Panel::Impl {
         // race a decoder still writing into an Android Surface.
         if (stopping) xrEndSession(session);
 #ifdef XR_USE_PLATFORM_ANDROID
+        hands.reset();
         controls.reset();
+        if (view) xrDestroySpace(view);
         dropHints();
         if (surfaceSwapchain) xrDestroySwapchain(surfaceSwapchain);
 #endif
@@ -89,16 +99,15 @@ struct Panel::Impl {
 
 #ifdef XR_USE_PLATFORM_ANDROID
 namespace {
-bool supportsSurface() {
+std::vector<XrExtensionProperties> availableExtensions() {
     std::uint32_t count = 0;
     if (XR_FAILED(xrEnumerateInstanceExtensionProperties(nullptr, 0, &count, nullptr)) || !count)
-        return false;
+        return {};
     std::vector<XrExtensionProperties> extensions(count, XrExtensionProperties{XR_TYPE_EXTENSION_PROPERTIES});
     if (XR_FAILED(xrEnumerateInstanceExtensionProperties(nullptr, count, &count, extensions.data())))
-        return false;
-    return std::any_of(extensions.begin(), extensions.end(), [](const auto& extension) {
-        return std::strcmp(extension.extensionName, XR_KHR_ANDROID_SURFACE_SWAPCHAIN_EXTENSION_NAME) == 0;
-    });
+        return {};
+    extensions.resize(count);
+    return extensions;
 }
 } // namespace
 
@@ -113,38 +122,71 @@ Panel::Panel(void* vm, void* activity) : impl(std::make_unique<Impl>()) {
               reinterpret_cast<const XrLoaderInitInfoBaseHeaderKHR*>(&loader)), "Initialize Android loader");
     const XrInstanceCreateInfoAndroidKHR platform{
         XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR, nullptr, vm, activity};
-    const char* extensions[] = {XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME,
-                                XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME,
-                                XR_KHR_ANDROID_SURFACE_SWAPCHAIN_EXTENSION_NAME};
-    impl->surfaceSupported = supportsSurface();
+    const auto available = availableExtensions();
+    auto supports = [&](const char* name) {
+        return std::any_of(available.begin(), available.end(), [&](const auto& extension) {
+            return std::strcmp(extension.extensionName, name) == 0;
+        });
+    };
+    std::vector<const char*> extensions{XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME,
+                                        XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME};
+    impl->surfaceSupported = supports(XR_KHR_ANDROID_SURFACE_SWAPCHAIN_EXTENSION_NAME);
+    if (impl->surfaceSupported) extensions.push_back(XR_KHR_ANDROID_SURFACE_SWAPCHAIN_EXTENSION_NAME);
+    impl->handExtensions = supports(XR_EXT_HAND_TRACKING_EXTENSION_NAME) &&
+                           supports(XR_FB_HAND_TRACKING_AIM_EXTENSION_NAME);
+    if (impl->handExtensions) {
+        extensions.push_back(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
+        extensions.push_back(XR_FB_HAND_TRACKING_AIM_EXTENSION_NAME);
+    }
     XrInstanceCreateInfo info{XR_TYPE_INSTANCE_CREATE_INFO};
     info.next = &platform;
-    info.enabledExtensionCount = impl->surfaceSupported ? 3 : 2;
-    info.enabledExtensionNames = extensions;
+    info.enabledExtensionCount = static_cast<std::uint32_t>(extensions.size());
+    info.enabledExtensionNames = extensions.data();
     impl->open(info);
 }
 
 void Panel::setResumed(bool resumed) {
     impl->resumed = resumed;
-    if (!resumed) impl->placement.cancelGrab();
+    if (!resumed) impl->cancelInput();
 }
 
 bool Panel::paused() const {
     return impl->placement.paused();
 }
 
+bool Panel::requestedHome() const {
+    return impl->placement.requestedHome();
+}
+
 void Panel::Impl::openControls(XrSystemId system) {
-    // An unsupported controller profile must leave the video viewer usable.
+    // Each input source and the overlay can fail independently of playback.
+    XrSystemHandTrackingPropertiesEXT tracking{XR_TYPE_SYSTEM_HAND_TRACKING_PROPERTIES_EXT};
+    XrSystemProperties props{XR_TYPE_SYSTEM_PROPERTIES};
+    if (handExtensions) props.next = &tracking;
+    const bool haveProperties = xrGetSystemProperties(instance, system, &props) == XR_SUCCESS;
+    if (haveProperties && tracking.supportsHandTracking) {
+        try {
+            hands.emplace().open(instance, session);
+        } catch (const std::exception& error) {
+            hands.reset();
+            __android_log_print(ANDROID_LOG_WARN, "PastTheBezel", "Hands unavailable: %s", error.what());
+        }
+    }
     try {
         controls.emplace().open(instance, session);
     } catch (const std::exception& error) {
         controls.reset();
         __android_log_print(ANDROID_LOG_WARN, "PastTheBezel", "Controls unavailable: %s", error.what());
-        return;
     }
-    XrSystemProperties props{XR_TYPE_SYSTEM_PROPERTIES};
-    if (xrGetSystemProperties(instance, system, &props) != XR_SUCCESS ||
-        props.graphicsProperties.maxLayerCount < 3) return;
+    if (!controls && !hands) return;
+    XrReferenceSpaceCreateInfo space{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
+    space.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
+    space.poseInReferenceSpace.orientation.w = 1;
+    if (xrCreateReferenceSpace(session, &space, &view) != XR_SUCCESS) {
+        view = XR_NULL_HANDLE;
+        __android_log_print(ANDROID_LOG_WARN, "PastTheBezel", "Viewer space unavailable");
+    }
+    if (!haveProperties || props.graphicsProperties.maxLayerCount < 3) return;
     try {
         createSwapchain(hints, hintImages);
     } catch (const std::exception& error) {
@@ -155,13 +197,18 @@ void Panel::Impl::openControls(XrSystemId system) {
 
 void Panel::Impl::readControls(const XrFrameState& frame) {
     // A skipped render frame is still a valid input frame while focused.
-    if (controls && resumed && focused) {
-        if (auto input = controls->read(session, local, frame.predictedDisplayTime)) {
+    if ((controls || hands) && resumed && focused) {
+        const auto time = frame.predictedDisplayTime;
+        std::optional<Input> input = controls ? controls->read(session, local, time) : Input{};
+        if (input) {
+            if (view) input->head = detail::locateTracked(view, local, time);
+            if (hands) hands->read(*input, local, time);
+            input->toolbar = hints && hintImages.empty();
             placement.update(*input, static_cast<float>(frame.predictedDisplayPeriod) * 1e-9f);
             return;
         }
     }
-    placement.cancelGrab();
+    cancelInput();
 }
 
 bool Panel::visible() const {
@@ -284,7 +331,7 @@ Panel::State Panel::poll() {
         if (change.session != p.session) continue;
 #ifdef XR_USE_PLATFORM_ANDROID
         p.focused = change.state == XR_SESSION_STATE_FOCUSED;
-        if (!p.focused) p.placement.cancelGrab();
+        if (!p.focused) p.cancelInput();
         p.visible = change.state == XR_SESSION_STATE_VISIBLE || change.state == XR_SESSION_STATE_FOCUSED;
 #endif
         switch (change.state) {
@@ -383,10 +430,10 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
             strip.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT |
                                XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
             strip.subImage.swapchain = hints;
-            strip.subImage.imageRect = {{0, placement.paused() ? 96 : 0}, {1280, 96}};
-            strip.size = {placement.width(), placement.width() * 96 / 1280};
-            strip.pose = placement.offset(0, -0.5f * (placement.height() + strip.size.height)
-                                             - 0.015f * placement.width(), 0);
+            const int row = (placement.optical() ? 256 : 0) + (placement.paused() ? 96 : 0);
+            strip.subImage.imageRect = {{0, row}, {1280, 96}};
+            strip.size = {placement.width(), placement.width() * Placement::stripHeight};
+            strip.pose = placement.offset(0, placement.stripY(), 0);
             add(strip);
             if (const auto cursor = placement.cursor()) {
                 pointer = strip;

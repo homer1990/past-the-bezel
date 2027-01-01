@@ -9,6 +9,8 @@
 
 namespace ptb::detail {
 
+std::optional<XrPosef> locateTracked(XrSpace space, XrSpace local, XrTime time);
+
 class Controls {
 public:
     Controls() = default;
@@ -24,7 +26,6 @@ private:
     XrAction aim_{}, grab_{}, stick_{}, center_{}, pause_{};
     XrPath hands_[2]{};
     XrSpace rays_[2]{};
-    XrSpace view_{};
 };
 
 } // namespace ptb::detail

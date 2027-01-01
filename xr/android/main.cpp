@@ -82,10 +82,10 @@ void receiveEvent(android_app* app, int timeout) {
     if (source) source->process(app, source);
 }
 
-void showPanel(android_app* app, JNIEnv* env) {
+bool showPanel(android_app* app, JNIEnv* env) {
     while (!app->destroyRequested && (app->activityState != APP_CMD_RESUME || !app->window))
         receiveEvent(app, -1);
-    if (app->destroyRequested) return;
+    if (app->destroyRequested) return false;
 
     ptb::Panel panel(app->activity->vm, app->activity->clazz);
     // Reverse destruction order also stops the decoder before xrEndSession
@@ -95,11 +95,11 @@ void showPanel(android_app* app, JNIEnv* env) {
     int delay = 0;
     while (!app->destroyRequested) {
         receiveEvent(app, delay);
-        if (app->destroyRequested) return;
+        if (app->destroyRequested) return false;
         panel.setResumed(app->activityState == APP_CMD_RESUME && app->window);
         switch (panel.poll()) {
         case ptb::Panel::State::finished:
-            return;
+            return false;
         case ptb::Panel::State::waiting:
             delay = 10;
             break;
@@ -110,8 +110,25 @@ void showPanel(android_app* app, JNIEnv* env) {
             } else if (panel.present(card)) {
                 card.clear();
             }
+            if (panel.requestedHome()) return true;
             break;
         }
+    }
+    return false;
+}
+
+// Return to Home only after the decoder and session have closed.
+void returnToPanel(android_app* app, JNIEnv* env) {
+    auto activity = app->activity->clazz;
+    jclass cls = env->GetObjectClass(activity);
+    if (cls) {
+        jmethodID method = env->GetMethodID(cls, "returnToPanel", "()V");
+        if (method) env->CallVoidMethod(activity, method);
+        env->DeleteLocalRef(cls);
+    }
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        __android_log_print(ANDROID_LOG_WARN, tag, "Cannot reopen the Home panel");
     }
 }
 } // namespace
@@ -121,7 +138,7 @@ extern "C" void android_main(android_app* app) {
     JNIEnv* env = nullptr;
     if (vm->AttachCurrentThread(&env, nullptr) == JNI_OK) {
         try {
-            showPanel(app, env);
+            if (showPanel(app, env)) returnToPanel(app, env);
         } catch (const std::exception& error) {
             __android_log_print(ANDROID_LOG_ERROR, tag, "%s", error.what());
         }

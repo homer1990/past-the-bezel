@@ -87,6 +87,7 @@ struct Atlas {
             case 'H': stroke({{0,0},{0,12}}); stroke({{0,6},{8,6}}); stroke({{8,0},{8,12}}); break;
             case 'I': stroke({{1,0},{7,0}}); stroke({{4,0},{4,12}}); stroke({{1,12},{7,12}}); break;
             case 'K': stroke({{0,0},{0,12}}); stroke({{8,0},{0,7}}); stroke({{3,5},{8,12}}); break;
+            case 'L': stroke({{0,0},{0,12},{8,12}}); break;
             case 'M': stroke({{0,12},{0,0},{4,7},{8,0},{8,12}}); break;
             case 'N': stroke({{0,12},{0,0},{8,12},{8,0}}); break;
             case 'O': stroke({{2,0},{6,0},{8,2},{8,10},{6,12},{2,12},{0,10},{0,2},{2,0}}); break;
@@ -96,6 +97,7 @@ struct Atlas {
             case 'T': stroke({{0,0},{8,0}}); stroke({{4,0},{4,12}}); break;
             case 'U': stroke({{0,0},{0,10},{2,12},{6,12},{8,10},{8,0}}); break;
             case 'V': stroke({{0,0},{4,12},{8,0}}); break;
+            case 'W': stroke({{0,0},{1,12},{4,6},{7,12},{8,0}}); break;
             case 'X': stroke({{0,0},{8,12}}); stroke({{8,0},{0,12}}); break;
             case 'Y': stroke({{0,0},{4,6},{8,0}}); stroke({{4,6},{4,12}}); break;
             case 'Z': stroke({{0,0},{8,0},{0,12},{8,12}}); break;
@@ -105,44 +107,38 @@ struct Atlas {
         }
     }
 
-    void axis(float x, float y, bool vertical) {
-        auto point = [=](float a, float b) {
-            return vertical ? Point{x + b, y + a} : Point{x + a, y + b};
-        };
-        line(point(-15, 0), point(15, 0), 2, mint);
-        for (float end : {-15.f, 15.f}) {
-            line(point(end, 0), point(end/2, -8), 2, mint);
-            line(point(end, 0), point(end/2, 8), 2, mint);
-        }
-    }
-
-    void strip(float y, bool paused) {
+    void strip(float y, bool paused, bool optical) {
         box(2, y - 46, 1276, 92, 24, edge);
         box(4, y - 44, 1272, 88, 22, ink);
-        for (float x : {250.f, 728.f, 1007.f}) box(x - 1, y - 22, 2, 44, 1, edge);
-        auto key = [&](float x, std::string_view word, Color color) {
-            box(x, y - 25, 19 * float(word.size()) + 21, 50, 11, color);
+        auto key = [&](float x, std::string_view word) {
+            box(x, y - 25, 19 * float(word.size()) + 21, 50, 11, mint);
             text(x + 14, y, word, true);
         };
-        key(28, "GRIP", mint);
-        text(142, y, "MOVE");
-        key(276, "STICK", mint);
-        axis(426, y, false);
-        text(456, y, "SIZE");
-        axis(568, y, true);
-        text(596, y, "DEPTH");
-        key(754, "A/X", mint);
-        text(852, y, "CENTER");
-        key(1032, "B/Y", coral);
-        text(1130, y, paused ? "RESUME" : "PAUSE");
+        key(22, optical ? "PINCH" : "GRIP");
+        text(154, y, "MOVE/TILT");
+        box(363, y - 22, 2, 44, 1, edge);
+        key(382, optical ? "BOTH" : "STICK");
+        text(optical ? 495 : 514, y, "SIZE");
+
+        // Match the three hit regions in Placement::hit.
+        auto button = [&](float x, std::string_view label, Color bg, bool dark) {
+            box(x, y - 33, 204, 66, 16, bg);
+            const float span = (float(label.size()) - 1) * (dark ? 19 : 22) + (dark ? 12.4f : 14.4f);
+            text(x + 102 - span/2, y, label, dark);
+        };
+        button(630, "CENTER", edge, false);
+        button(844, paused ? "RESUME" : "PAUSE", paused ? mint : coral, true);
+        button(1058, "HOME", paper, true);
     }
 };
 } // namespace
 
 std::vector<std::uint8_t> hintAtlas() {
     Atlas atlas{std::vector<std::uint8_t>(Panel::bytes)};
-    atlas.strip(48, false);
-    atlas.strip(144, true);
+    atlas.strip(48, false, false);
+    atlas.strip(144, true, false);
+    atlas.strip(304, false, true);
+    atlas.strip(400, true, true);
     // Dark rims keep the pointer visible over white and matching colors.
     auto ring = [](float x, float y) {
         return std::abs(std::hypot(x - 32, y - 224) - 20);

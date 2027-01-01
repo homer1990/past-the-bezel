@@ -8,7 +8,7 @@ target_include_directories(ptb-panel PUBLIC .)
 
 if(ANDROID)
     enable_language(C)
-    target_sources(ptb-panel PRIVATE panel/controls.cpp panel/placement.cpp panel/hints.cpp)
+    target_sources(ptb-panel PRIVATE panel/controls.cpp panel/hands.cpp panel/placement.cpp panel/hints.cpp)
     find_package(OpenXR REQUIRED CONFIG)
     target_compile_definitions(ptb-panel PUBLIC XR_USE_PLATFORM_ANDROID)
     target_link_libraries(ptb-panel PRIVATE OpenXR::openxr_loader OpenXR::headers vulkan)
