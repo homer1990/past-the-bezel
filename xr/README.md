@@ -1,9 +1,10 @@
-# A first OpenXR panel
+# Headset experiments
 
 Can an app on the headset keep a window in place while you turn your head? This experiment gives us an orientation check before we try to send a real window. The immersive viewers use the same [C++ panel](panel/panel.cpp) and [Vulkan upload](panel/vulkan.cpp).
 
 | Build | Where the panel runs | What it can show |
 | --- | --- | --- |
+| [Home Test](#quest-home-window-test) | Quest Home | Three identical grids in separate child windows with requested angles. |
 | [Android card](#android-card) | Quest Home or the headset’s OpenXR runtime | A local video in a Home window or a 3D panel controlled with hands or Touch. |
 | [Linux viewer](#linux-viewer) | On a Linux OpenXR runtime, optionally connected to a headset by WiVRn | The static card, a selected window or a virtual output. |
 
@@ -11,9 +12,55 @@ Can an app on the headset keep a window in place while you turn your head? This 
 
 On January 1, 2027, the [Motion build](https://github.com/homer1990/past-the-bezel/actions/runs/53170664204) ran on a physical Quest 3. The tester saw movement and both orientation markers. The panel stayed put during head turns. The 30 FPS label describes the encoded clip. No frame rate, latency or tracking error was measured.
 
-The [Controls build](https://github.com/homer1990/past-the-bezel/actions/runs/53174280361) received a positive headset report. The [Spatial build](https://github.com/homer1990/past-the-bezel/actions/runs/53176529847) introduced Home and hand input. Pivot replaces the hand controls while keeping the Touch controller gestures. Host tests exercised the input, geometry, playback and return callback with simulated devices and software Vulkan. The Home window, switching modes and tracking on a real headset still need verification. The Linux viewer built on Fedora 45. Live portal capture and WiVRn delivery are unverified.
+The [Controls build](https://github.com/homer1990/past-the-bezel/actions/runs/53174280361) received a positive headset report. The [Spatial build](https://github.com/homer1990/past-the-bezel/actions/runs/53176529847) introduced Home and hand input. Pivot replaces the hand controls while keeping the Touch controller gestures. Host tests exercised the input, geometry, playback and return callback with simulated devices and software Vulkan. On Quest 3, the Pivot sliders rotated the image inside the Home window. The physical window remained level. Two-hand tracking still needs verification. The Linux viewer built on Fedora 45. Live portal capture and WiVRn delivery are unverified.
 
-## What to look for
+## Quest Home window test
+
+**Past the Bezel · Home Test 0.6** asks Horizon OS to rotate three whole child windows while another app stays open next to them. It runs in a regular Android activity. Each window gets an identical 640 × 400 grid. The app draws every grid upright and never transforms the pixels. It has no immersive activity, passthrough, streaming or custom gestures. Pivot stays installed separately.
+
+![Upright calibration card with a rectangular border, four corner marks, a vertical arrow and a level crosshair](../docs/home-card.png)
+
+*Host preview of the [card drawing code](home-probe/src/main/java/io/github/homer1990/pastthebezel/home/CardView.java) using a Java2D stand-in. Actual window placement needs a headset test.*
+
+### Try it in Home
+
+1. While signed in to GitHub, download `ptb-quest-home` from the [Home Test build](https://github.com/homer1990/past-the-bezel/actions/runs/53180142549). Extract the ZIP. GitHub keeps this debug build for seven days.
+2. With one authorized Quest connected, run the following in the extracted directory.
+
+   ```sh
+   sha256sum -c ptb-quest-home.apk.sha256 && adb install ptb-quest-home.apk
+   ```
+
+3. Open **Past the Bezel · Home Test** from **Unknown Sources**. Leave a second Home app visible for reference. On launch the app selects **Roll Z** and **Pose only** and requests −30°, 0° and +30°. Look for the full white corners of each card.
+4. Choose **Reverse angles**. The app removes the cards and requests new ones at the same positions, with opposite angles. Check whether the outer borders swap slopes while the middle one stays level. If the windows move between attempts, tap **Card 1** and use **Reverse angles** to repeat the test with just that card.
+5. Select **All 0°**, then **Place three** to compare. Try **Tilt X** for top-to-bottom tilt and **Tilt Y** for side-to-side tilt. Tap **Place three** after each selection. Move your head a little to judge depth.
+6. If the cards stay level, overlap or fail, select **Roll Z** again. Try **Pose + anchors**, then **Anchors only**. Tap **Place three** each time. These anchors attach the cards to the left, top and right edges of the parent window. **Anchors only** omits the angle, 3D position and physical bounds. Tap a single card if there appears to be a limit on simultaneous windows. **Clear** removes the cards and retries any failed removals.
+
+### Reading the results
+
+| Observation | Interpretation |
+| --- | --- |
+| The outer borders reverse with the requested angles | Evidence that Home honors that axis on this OS build. Check the other axes independently. |
+| **Created** with no visible change on reversal | Home returned a window token. The result alone tells us nothing about the applied angle. |
+| **Created** but some cards are missing | Check for overlap or clipping by requesting one card at a time. |
+| **Anchors only** works and **Pose only** fails | Home can place child windows. Record the errors to narrow down which placement options it accepts. |
+| A policy error, an unavailable API or a timeout | Record the exact status, Meta OS API number and app window permission. The tilt test is inconclusive. |
+
+The [window code](home-probe/src/main/java/io/github/homer1990/pastthebezel/home/HomeWindows.java) uses Meta's [window manager](https://developers.meta.com/vr/reference/metavr-os-jsdk/v207/class_metavr_app_volumetricwindow_volumetric_window_manager/) and [placement requests](https://developers.meta.com/vr/reference/metavr-os-jsdk/v207/class_metavr_app_volumetricwindow_volumetric_window_placement_params/). This build attempts placement on Meta VR OS API 207 or newer. The user-facing Horizon OS version can differ from [the SDK API version](https://developers.meta.com/vr/documentation/android-apps/metavr-os-sdk-versioning/). The three requested centres are 51 cm apart. The requested face is 40 × 25 cm. The system chooses the final placement. This test covers initial placement only. Continuous two-hand manipulation would need a separate test.
+
+**OpenXR** reports how many of `XR_EXT_spatial_container` and `XR_EXT_spatial_container_self_rendering` the loader advertises. **Show list** includes all advertised extensions and any error. **Scan again** retries the query. The [probe](home-probe/src/main/cpp/probe.cpp) never creates an OpenXR instance or session. An unknown result means the query failed. Neither the extension count nor the Home placement result predicts the other.
+
+To share a result, include the axis, mode, visible card count, what changed on reversal and the OpenXR summary. The following command limits the log to this probe. Review it before sharing.
+
+```sh
+adb logcat -d -s PtbHome
+```
+
+### Build Home Test
+
+Use JDK 17, Gradle 8.13, Android SDK Platform 35, Build Tools 35.0.0, NDK 27.2.12479018 and SDK CMake 3.22.1. From the repository root, run `gradle -p xr/home-probe assembleDebug`. The output is under `xr/home-probe/build/outputs/apk/debug/`. The [workflow](../.github/workflows/quest-home.yml) checks 72 angle and placement combinations, builds the APK and verifies its signature, launch category, permissions and native libraries.
+
+## What to look for in Pivot and the Linux viewer
 
 A white arrow points up inside a mint circle. A mint square is on the left and a coral diamond on the right. Check that the border is complete, the grid cells are square and the circle looks round with the angles reset. In 3D, turn your head a little and look back. The card should stay at the same spot relative to the runtime's local origin. Recentring can move that origin.
 
