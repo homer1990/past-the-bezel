@@ -6,6 +6,7 @@ on:
     branches: [experiment/openxr-panel]
     paths:
       - xr/home-probe/**
+      - '!xr/home-probe/**/*.md'
       - .github/workflows/quest-home.yml
 
 permissions:
@@ -19,36 +20,52 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-      - name: Check the published Meta VR OS Java SDK surface
+      - name: Select JDK 17 and install Android build tools
         run: |
-          cd "$RUNNER_TEMP"
-          curl --retry 3 -fsSL -o jsdk.aar \
-            https://repo.maven.apache.org/maven2/com/meta/metavr/metavr-os-jsdk/207/metavr-os-jsdk-207.aar
-          unzip -p jsdk.aar classes.jar > jsdk.jar
-          javap -public -classpath jsdk.jar \
-            'metavr.app.volumetricwindow.VolumetricWindowPlacementParams$Builder' \
-            'metavr.app.volumetricwindow.VolumetricWindowTransaction$Builder' | tee windows.txt
-          grep -F 'setRequestedPose(metavr.graphics.Pose)' windows.txt
-      - name: Check window permissions declared by the official Layout SDK
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          gradle-version: '8.13'
+          cache-disabled: true
+      - name: Check orientation, spacing and reversal in all placement modes
         run: |
-          cd "$RUNNER_TEMP"
-          base=https://repo.maven.apache.org/maven2/com/meta/metavrx
-          curl --retry 3 -fsSL -o bom.xml "$base/metavrx-bom/1.2026.1.0/metavrx-bom-1.2026.1.0.pom"
-          python3 - <<'PY'
-          import io, urllib.request, xml.etree.ElementTree as ET, zipfile
-          for dep in ET.parse("bom.xml").findall(".//{*}dependency"):
-              group, name, ver = [dep.findtext("{*}" + k) for k in ("groupId", "artifactId", "version")]
-              if group != "com.meta.metavrx.layout" or "react" in name:
-                  continue
-              print(name, ver)
-              url = f"https://repo.maven.apache.org/maven2/com/meta/metavrx/layout/{name}/{ver}/{name}-{ver}.aar"
-              try:
-                  with urllib.request.urlopen(url, timeout=15) as result:
-                      with zipfile.ZipFile(io.BytesIO(result.read())) as archive:
-                          manifest = ET.fromstring(archive.read("AndroidManifest.xml"))
-                  for item in manifest.findall("uses-permission"):
-                      print(item.get("{http://schemas.android.com/apk/res/android}name"))
-              except urllib.error.HTTPError as error:
-                  if error.code != 404:
-                      raise
-          PY
+          javac --release 17 -d "$RUNNER_TEMP/trials" \
+            xr/home-probe/src/main/java/io/github/homer1990/pastthebezel/home/Trial.java xr/home-probe/tests/TrialTest.java
+          java -cp "$RUNNER_TEMP/trials" io.github.homer1990.pastthebezel.home.TrialTest
+      - name: Assemble arm64 Home APK
+        run: gradle --no-daemon -p xr/home-probe assembleDebug
+      - name: Verify signature, normal launch, permissions and native probe
+        run: |
+          mkdir -p out
+          cp xr/home-probe/build/outputs/apk/debug/*.apk out/ptb-quest-home.apk
+          cd out
+          apk=ptb-quest-home.apk
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify --verbose "$apk"
+          "$tools/aapt" dump badging "$apk" > ../badging.txt
+          grep -F "package: name='io.github.homer1990.pastthebezel.home'" ../badging.txt
+          grep -F "launchable-activity: name='io.github.homer1990.pastthebezel.home.HomeActivity'" ../badging.txt
+          "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > ../manifest.txt
+          grep -F 'com.oculus.intent.category.2D' ../manifest.txt
+          grep -F 'uses-metavr-sdk' ../manifest.txt
+          if grep -Eq 'com.oculus.intent.category.VR|IMMERSIVE_HMD|com.oculus.feature.PASSTHROUGH' ../manifest.txt; then exit 1; fi
+          "$tools/aapt" dump permissions "$apk" > ../permissions.txt
+          cat ../permissions.txt
+          grep -F horizonos.permission.MANAGE_APP_VOLUMETRIC_WINDOWS ../permissions.txt
+          if grep -Eq 'android.permission.(INTERNET|CAMERA)|HAND_TRACKING|HEADSET_CAMERA|permission.MANAGE_VOLUMETRIC_WINDOWS|ADD_ROOT_VOLUMETRIC_WINDOW' ../permissions.txt; then exit 1; fi
+          unzip -t "$apk" classes.dex lib/arm64-v8a/libptb_probe.so lib/arm64-v8a/libopenxr_loader.so
+          unzip -p "$apk" lib/arm64-v8a/libptb_probe.so > ../probe.so
+          readelf --dyn-syms --wide ../probe.so > ../symbols
+          grep -F 'HomeActivity_inspectRuntime' ../symbols
+          grep -F 'xrEnumerateInstanceExtensionProperties' ../symbols
+          if grep -E 'xr(CreateInstance|CreateSession|BeginSession)' ../symbols; then exit 1; fi
+          sha256sum "$apk" | tee "$apk.sha256"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ptb-quest-home
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
