@@ -18,6 +18,8 @@ The [KWin script](kwin/README.md) moves an already-open floating window between 
 
 ## Headset experiments
 
+[Relay 0.12](xr/relay/README.md) connects a Linux sender to Orbit’s workspace on Quest 3. Start with a test pattern, then share a disposable window through the desktop picker. The headset controls placement while keyboard and mouse input stay on the PC. [Get the sender and Relay APK](https://github.com/homer1990/past-the-bezel/actions/runs/53243639640).
+
 [Orbit 0.11](xr/README.md#orbit-and-room) puts miniature 3D objects between two floating control bars. Lean to see behind a folder, pinch its label to open it, or try moving the whole launcher with a fist. It installs alongside Room 0.10. [Get the Orbit test build](https://github.com/homer1990/past-the-bezel/actions/runs/53234089324).
 
 ![Orbit at an angle with two curved rows of sculpted shortcuts between its controls](docs/quest-orbit.png)
@@ -30,7 +32,7 @@ The [KWin script](kwin/README.md) moves an already-open floating window between 
 
 On Quest 3, Trio’s panels appeared and could be moved. [Home Check](xr/README.md#quest-home-window-test) encountered a two-child limit. The tester reported that Hinge 3D’s window controls worked in the immersive session. [Quest 3 test results](xr/README.md#what-has-been-tested).
 
-The [Linux viewer](xr/README.md#linux-viewer) can request a window or virtual output from the desktop and submit frames to a Linux OpenXR runtime such as WiVRn. Live capture is unverified. The Android app and Linux viewer run independently. Direct streaming between them is still ahead.
+The [Linux viewer](xr/README.md#linux-viewer) can request a window or virtual output from the desktop and submit frames to a Linux OpenXR runtime such as WiVRn. Live capture is unverified. The Linux viewer and Relay are separate experiments. Relay’s Linux sender needs no OpenXR installation.
 
 ## Browser simulation
 

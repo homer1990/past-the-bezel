@@ -4,6 +4,7 @@ Can an app on the headset keep a window in place while you turn your head? This 
 
 | Build | Where the panel runs | What it can show |
 | --- | --- | --- |
+| [Relay](relay/README.md) | OpenXR with passthrough | A test pattern or one window sent by a Linux host over an existing ADB connection. |
 | [Orbit](#orbit-and-room) | OpenXR with passthrough | A stereo launcher with sculpted shortcuts, app badges and an optional palm gesture. |
 | [Room](#orbit-and-room) | OpenXR with passthrough | A flat launcher, a movable local video and a wrist shortcut to recall the launcher. |
 | [Hinge](#hinge-window-controls) | Quest Home | Three movable panels and an optional linked grid for testing center position, tilt and roll. |
@@ -335,9 +336,11 @@ Pick a disposable note, edit it and cover it with another window. Check what hap
 
 The viewer ends on a portal close, capture error, end of stream or reported OpenXR session stop or loss. The initial frame has a 30-second deadline between calls. A blocked runtime call can delay shutdown. A wireless outage may leave the runtime alive. KWin observes the output list and has no independent headset heartbeat. Stop sharing locally if the output persists. No automatic reconnect or transfer of input is implemented.
 
-## Next Android experiment
+## Relay window receiver
 
-Send one encoded window from a paired Linux host to the headset. Keep the window's pose, head tracking and compositing local. Keep application state and capture permission on the host. Require a first-frame acknowledgement before committing a handoff. On host loss, cover the image immediately and expire the grey placeholder as described in the [station lifecycle](../docs/design.md#station-lifecycle). The two builds here do not yet talk to one another.
+[Relay 0.12](relay/README.md) sends one encoded window from the Linux desktop portal to the headset over an existing authorized ADB connection. It replaces Orbit’s local movie with a view-only display. The sender waits for an acknowledgement after each successful frame submission. On host loss the receiver covers the image and expires the grey placeholder after 15 seconds, as described in the [station lifecycle](../docs/design.md#station-lifecycle).
+
+The [build and test run](https://github.com/homer1990/past-the-bezel/actions/runs/53243639640) verified the debug APK, Linux sender and a synthetic capture loop with simulated forwarding and presentation. A real desktop portal, Quest-side socket access, Android decoding and hands-on latency still need a device test. The next step is to verify that closing the selected window or revoking the portal share clears the headset while leaving unrelated applications alone.
 
 ### References
 

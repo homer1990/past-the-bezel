@@ -14,7 +14,7 @@ chmod +x ptb-send share-window &&
 adb install ptb-quest-relay.apk
 ```
 
-1. Open **Past the Bezel · Relay** from Unknown Sources. Keep it in focus. Look for **Ready for one window** above the launcher.
+1. Open **Past the Bezel · Relay** from Unknown Sources or run `adb shell am start -n io.github.homer1990.pastthebezel.relay/io.github.homer1990.pastthebezel.room.RoomActivity`. Keep it in focus. Look for **Ready for one window** above the launcher.
 2. Run `./share-window --test-card` on the PC. No desktop access is needed. Look for color bars with a moving patch and a first-frame acknowledgement in the terminal.
 3. Press **Ctrl+C**. The desktop image should be replaced by a grey card. After 15 seconds it closes. Choose **Receive window** to reopen it if needed.
 4. Run `./share-window --window`. Pick one disposable text editor window in the desktop portal. Type in the editor on your PC, move it and cover it with another window. Check that the selected content updates and no other application appears. The original window stays visible on your desktop.
@@ -44,6 +44,6 @@ ctest --test-dir build/relay --output-on-failure
 
 Relay binds a random abstract Unix socket while its panel is active. The APK writes the socket name and an independent 128-bit random ticket to private app storage. The launcher uses `adb exec-out run-as` with this debuggable package to get the record, forwards a Unix socket inside a private temporary directory, and passes the expected ticket to the sender on standard input. It removes its own forward on normal exit and handled interrupts. Anyone authorized to debug the device is inside this trust boundary.
 
-The receiver sends `PTB1` and the 32 ASCII hex characters of its ticket. The sender checks both before sending any image. A four-byte unsigned big-endian size precedes each 1280 × 720 JPEG, capped at 2 MiB. The sender targets at most 20 frames per second with one image in flight. The receiver acknowledges with `V` only after successful OpenXR frame submission. That confirms submission, not what the wearer saw. An idle sender sends a zero size every half second and expects `K`. A stalled message or acknowledgement times out after two seconds.
+The receiver sends `PTB1` and the 32 ASCII hex characters of its ticket. The sender checks both before sending any image. A four-byte unsigned big-endian size precedes each 1280 × 720 JPEG, capped at 2 MiB. The sender targets at most 20 frames per second with one image in flight. The receiver acknowledges with `V` only after successful OpenXR frame submission. Only the wearer can confirm that the result was visible. An idle sender sends a zero size every half second and expects `K`. A stalled message or acknowledgement times out after two seconds.
 
 The headset covers a disconnected image at the next rendered frame following loss detection. The grey placeholder has its own 15-second deadline. Linux integration tests use a synthetic source, a local socket forwarder, a Qt decoder and simulated frame submission. They do not establish headset compatibility, latency or live portal behavior.
