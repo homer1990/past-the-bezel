@@ -16,6 +16,6 @@ namespace ptb {
 // Primary cursors at (0,192) and (64,192) are 64 × 64. The transparent frame
 // at (0,552) is 288 × 162. Secondary cursors are 240 × 72 with hotspot (36,36),
 // at x=320,560,800,1040 (rotate, tilt X, tilt Y, size) and y=552,632 (hover, grab).
-std::vector<std::uint8_t> hintAtlas();
+std::vector<std::uint8_t> hintAtlas(bool singleHand = false);
 
 } // namespace ptb

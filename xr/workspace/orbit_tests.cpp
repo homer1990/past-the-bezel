@@ -101,6 +101,147 @@ void picking() {
     expect(footer && footer->slot==-1 && footer->x==1057 && footer->y==545, "Footer pixel mismatch");
     expect(first && first->slot==7 && first->distance<footer->distance, "Farther contact won");
 }
+void distantButtons() {
+    struct Actions : Launcher {
+        Command action = Command::redraw;
+        int calls{}, x{}, y{};
+        Command select(int u, int v) override {
+            ++calls;
+            x = u;
+            y = v;
+            return action;
+        }
+    } actions;
+    using Sample = Hand::PalmSample;
+    OrbitScene scene;
+    scene.page(shortcuts);
+    Workspace space;
+    space.setOrbit(&scene);
+    Input in;
+    in.head = XrPosef{{0,0,0,1}, {}};
+    auto& h = in.hands[0];
+    h.optical = true;
+    h.grip = 0;
+    auto tick = [&] { space.update(in,.0125f,actions); };
+    tick();
+    auto ray = space.board().offset(-417*space.board().width()/1280,108*space.board().width()/1280,1.1f);
+    auto point = [&](float travel, int frames = 1) {
+        auto aim = ray;
+        aim.position.z -= travel;
+        auto wrist = aim;
+        wrist.position.z += .16f;
+        h.palmSample = Sample{Sample::point, aim, wrist};
+        for (int i=0; i<frames; ++i) tick();
+    };
+    auto push = [&] {
+        for (int i=1; i<=8; ++i) point(.005f*i);
+    };
+    auto retract = [&] {
+        for (int i=7; i>=0; --i) point(.005f*i);
+    };
+    point(0,20);
+    expect(!actions.calls && space.hovered()==0, "Hover failed to identify the sculpture");
+    for (int i=1; i<=6; ++i) {
+        push();
+        expect(space.poked() && actions.calls==i && actions.x==184 && actions.y==246, "Repeated remote poke missed");
+        point(.04f,16);
+        expect(!space.poked() && actions.calls==i, "Held poke auto-repeated");
+        retract();
+    }
+    h.grip = 1;
+    h.palmSample->shape = Sample::fist;
+    tick();
+    expect(space.palmHolding() && actions.calls==6, "Fist fired a remote button");
+    h = {};
+    tick();
+    const float top = space.board().width() * (360-55) / 1280;
+    ray = space.board().offset(.09f,top,1);
+    actions.action = Command::alignGesture;
+    point(0,22);
+    push();
+    expect(space.aimDisplay()==AimDisplay::leftGesture, "Poke did not select left alignment");
+    ray = space.board().offset(-.07f,top,1);
+    point(0,145);
+    expect(space.aimDisplay()==AimDisplay::aligned && actions.calls==7, "Gesture leaked while aligning");
+    expect(space.palmPointer() && std::abs(space.palmPointer()->position.x)<.001f, "Left bias survived alignment");
+    h = {};
+    tick();
+    space.setMediaShown(true);
+    tick();
+    ray = space.media().offset((946-640)*space.media().width()/1280,space.media().stripY(),1);
+    point(0,18);
+    push();
+    expect(space.media().paused() && !space.palmArmed(), "Poke failed to pause");
+    retract();
+    push();
+    expect(!space.media().paused() && actions.calls==7, "Second poke failed to resume");
+}
+
+void closeWithPalm() {
+    struct Actions : Launcher {
+        int calls{};
+        Command select(int x, int y) override {
+            ++calls;
+            expect(y>=376 && y<476, "Press missed popup");
+            return x < 640 ? Command::stay : Command::exit;
+        }
+    } actions;
+    using Sample = Hand::PalmSample;
+    OrbitScene scene;
+    scene.page(shortcuts);
+    Workspace space;
+    space.setOrbit(&scene);
+    space.setMediaShown(true);
+    Input in;
+    in.head = XrPosef{{0,0,0,1}, {}};
+    auto& h = in.hands[1];
+    auto tick = [&] { space.update(in,.0125f,actions); };
+    tick();
+    auto spread = [&](float y) {
+        const XrPosef palm{{0,0,0,1}, {0,y,-.55f}};
+        const XrPosef wrist{{0,0,0,1}, {0,y-.05f,-.55f}};
+        h.legacyPalm = Sample{Sample::spread,palm,palm};
+        h.palmSample = Sample{Sample::open,palm,wrist};
+        h.wipeKnuckle = XrVector3f{0,y+.04f,-.55f};
+        tick();
+    };
+    auto swipe = [&](float start) {
+        for (int i=0; i<15; ++i) spread(start);
+        expect(space.palmArmed(), "Missing wipe preview");
+        for (int i=1; i<=25; ++i) spread(start-i*.009f);
+    };
+    auto release = [&] { h = {}; tick(); };
+    auto choose = [&](float x) {
+        scene.page(0xffffffffu);
+        expect(scene.changes(-1).size()==6, "Exit prompt left launcher models visible");
+        expect(!scene.hit({0,280,1000},forward), "Header active behind exit prompt");
+        for (int i=0; i<=25; ++i) {
+            const float scale = space.board().width()/1280;
+            const auto pose = space.board().offset(x*scale,-66*scale,1.f-std::max(0,i-15)*.004f);
+            h.palmSample = Sample{Sample::point,pose,pose};
+            tick();
+        }
+        release();
+    };
+    // Finish beyond the lower edge of Motion. A continuing open hand
+    // must not start a second wipe on the newly exposed launcher.
+    swipe(.16f);
+    expect(!space.mediaShown() && !space.confirming() && !space.exiting(), "Media wipe closed the app");
+    for (int i=0; i<20; ++i) spread(0);
+    expect(!space.palmArmed(), "Continuous wipe rearmed on the launcher");
+    release();
+    swipe(.09f);
+    expect(space.confirming() && !space.exiting(), "Wipe skipped exit confirmation");
+    release();
+    choose(-175);
+    expect(!space.confirming() && !space.exiting() && actions.calls==1, "Stay did not restore the board");
+    scene.page(shortcuts);
+    swipe(.09f);
+    release();
+    choose(175);
+    expect(space.exiting() && actions.calls==2, "Exit did not close the app");
+}
+
 void rotatedLauncher() {
     struct Actions : Launcher {
         int calls = 0, x = 0, y = 0;
@@ -108,6 +249,7 @@ void rotatedLauncher() {
             ++calls;
             x = u;
             y = v;
+            if (x > 1100 && y < 100) return Command::togglePalm;
             return y < 100 ? Command::drag : Command::redraw;
         }
     } actions;
@@ -124,6 +266,17 @@ void rotatedLauncher() {
         space.update(in, .016f, actions);
     };
     step(0);
+    ray.aim = board.offset(0,.29f,1);
+    step(0);
+    step(1);
+    expect(!board.grabbed(), "A second movement gesture started in Reach");
+    ray.aim = board.offset(.51f,.29f,1);
+    for (int i=0; i<2; ++i) {
+        step(0);
+        step(1);
+    }
+    expect(space.mode()==GrabMode::pinch, "Cannot explicitly restore pinch mode");
+    actions.calls = 0;
     ray.aim = board.offset(0,.29f,1);
     step(0);
     step(1);
@@ -154,5 +307,7 @@ int main() {
     pageAndHover();
     picking();
     rotatedLauncher();
+    distantButtons();
+    closeWithPalm();
     std::cout << "Orbit tests passed\n";
 }

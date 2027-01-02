@@ -4,6 +4,9 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 #include "clip.hpp"
+#if defined(PTB_ORBIT) && !defined(PTB_RELAY)
+#include "motion.hpp"
+#endif
 #include "panel/card.hpp"
 #include "panel/panel.hpp"
 
@@ -26,12 +29,44 @@ public:
     Playback(const Playback&) = delete;
     Playback& operator=(const Playback&) = delete;
 
+    void present(android_app* app) {
+        const bool visible = panel_.visible() && app->activityState == APP_CMD_RESUME && app->window;
+        if (!visible) stop();
+        if (needsCard_) {
+            needsCard_ = !panel_.present(card_);
+            return;
+        }
+        if (!visible) {
+            panel_.present();
+            return;
+        }
+#ifdef PTB_ORBIT
+        // Use the same stereo render pass as the launcher so a tracked
+        // hand can also occlude the moving picture. A device that refuses
+        // CPU-readable decoder output can still play the Surface version.
+        if (!surfaceOnly_) {
+            std::span<const std::uint8_t> pixels;
+            try {
+                if (!motion_) motion_.emplace(app->activity->assetManager);
+                pixels = motion_->poll(panel_.paused());
+            } catch (const std::exception& error) {
+                __android_log_print(ANDROID_LOG_WARN, tag, "Motion surface fallback: %s", error.what());
+                motion_.reset();
+                surfaceOnly_ = true;
+                needsCard_ = !panel_.present(card_);
+                return;
+            }
+            if (panel_.present(pixels) && !pixels.empty()) motion_->submitted();
+            return;
+        }
+#endif
+        if (update(app)) panel_.presentSurface();
+        else panel_.present();
+    }
+
+private:
     bool update(android_app* app) {
         if (failed_) return false;
-        if (!panel_.visible() || app->activityState != APP_CMD_RESUME || !app->window) {
-            stop();
-            return false;
-        }
         try {
             if (!clip_) {
                 if (env_->PushLocalFrame(8) != JNI_OK) throw std::runtime_error("Cannot create JNI frame");
@@ -58,8 +93,13 @@ public:
         return ready_;
     }
 
-private:
+public:
     void stop() noexcept {
+#ifdef PTB_ORBIT
+        // A decoded frame replaced the static card in the same texture.
+        if (motion_) needsCard_ = true;
+        motion_.reset();
+#endif
         clip_.reset();
         if (window_) ANativeWindow_release(window_);
         window_ = nullptr;
@@ -68,10 +108,17 @@ private:
         localFrame_ = ready_ = false;
     }
 
+private:
     JNIEnv* env_;
     ptb::Panel& panel_;
+    const std::vector<std::uint8_t> card_ = ptb::testCard();
+    bool needsCard_ = true;
     ANativeWindow* window_{};
     std::optional<ptb::Clip> clip_;
+#ifdef PTB_ORBIT
+    std::optional<ptb::Motion> motion_;
+    bool surfaceOnly_ = false;
+#endif
     bool localFrame_ = false;
     bool ready_ = false;
     bool failed_ = false;
@@ -97,7 +144,6 @@ bool showPanel(android_app* app, [[maybe_unused]] JNIEnv* env) {
     // Reverse destruction order also stops the decoder before xrEndSession
     // on errors and when NativeActivity is destroyed without a STOPPING event.
     Playback video(env, panel);
-    auto card = ptb::testCard();
 #endif
     int delay = 0;
     while (!app->destroyRequested) {
@@ -108,6 +154,11 @@ bool showPanel(android_app* app, [[maybe_unused]] JNIEnv* env) {
         case ptb::Panel::State::finished:
             return false;
         case ptb::Panel::State::waiting:
+#if defined(PTB_ORBIT) && !defined(PTB_RELAY)
+            // STOPPING can arrive without a last invisible frame.
+            // Release both decoder paths before poll ends the session.
+            video.stop();
+#endif
             delay = 10;
             break;
         case ptb::Panel::State::running:
@@ -115,11 +166,7 @@ bool showPanel(android_app* app, [[maybe_unused]] JNIEnv* env) {
 #ifdef PTB_RELAY
             panel.present();
 #else
-            if (card.empty() && video.update(app)) {
-                panel.presentSurface();
-            } else if (panel.present(card)) {
-                card.clear();
-            }
+            video.present(app);
             if (panel.requestedHome()) return true;
 #endif
             break;

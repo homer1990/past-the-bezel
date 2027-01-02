@@ -19,6 +19,9 @@ public:
     void open(XrInstance instance, XrSession session);
     void read(Input& input, XrSpace local, XrTime time);
     void cancel();
+#ifdef PTB_ORBIT
+    std::array<std::array<XrHandJointLocationEXT, XR_HAND_JOINT_COUNT_EXT>, 2> joints{};
+#endif
 
 private:
     enum class Pinch { blocked, ready, grabbing };

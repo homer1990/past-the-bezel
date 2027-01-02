@@ -20,7 +20,8 @@ public:
     void open(void* vm, void* activity);
     Command select(int x, int y) override;
     std::span<const std::uint8_t> changes(bool room, bool media, bool follow, XrTime time,
-                                          bool orbit = false, bool palm = false);
+                                          bool orbit = false, GrabMode mode = GrabMode::pinch,
+                                          AimDisplay aim = AimDisplay::idle);
 #ifdef PTB_RELAY
     std::span<const std::uint8_t> relayStatus(int status);
 #endif
@@ -31,10 +32,13 @@ private:
     jmethodID select_{}, changed_{}, draw_{};
     std::vector<std::uint8_t> pixels_;
     bool dirty_ = true, room_{}, media_{}, follow_{};
-    bool orbit_{}, palm_{};
+    bool orbit_{};
+    GrabMode mode_{};
+    AimDisplay aim_{};
     std::uint32_t page_{};
 #ifdef PTB_ORBIT
     jmethodID drawOrbit_{};
+    std::vector<std::uint8_t> stereo_;
 #endif
 #ifdef PTB_RELAY
     jmethodID status_{};

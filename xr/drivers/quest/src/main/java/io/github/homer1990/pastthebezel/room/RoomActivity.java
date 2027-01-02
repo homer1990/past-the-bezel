@@ -208,8 +208,21 @@ public final class RoomActivity extends NativeActivity {
         }
     }
 
-    private final Bitmap board = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888);
-    private final Canvas canvas = new Canvas(board);
+    private final Bitmap flat = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888);
+    private final Canvas flatCanvas = new Canvas(flat);
+    private Bitmap board = flat, stereo;
+    private Canvas canvas = flatCanvas, stereoCanvas;
+
+    // Keep layout and hit coordinates in logical pixels, rasterize text at 2x.
+    private void selectCanvas(boolean orbit) {
+        if (orbit && stereo == null) {
+            stereo = Bitmap.createBitmap(2560, 1440, Bitmap.Config.ARGB_8888);
+            stereoCanvas = new Canvas(stereo);
+            stereoCanvas.scale(2, 2);
+        }
+        board = orbit ? stereo : flat;
+        canvas = orbit ? stereoCanvas : flatCanvas;
+    }
     private final TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final List<Target> targets = new ArrayList<>();
     private int filter, page;
@@ -240,6 +253,7 @@ public final class RoomActivity extends NativeActivity {
 
     /** Replace the shared image on loss. Keep the launcher targets untouched. */
     public void drawRelayStatus(ByteBuffer pixels, int state) {
+        selectCanvas(false);
         boolean idle = state == 1;
         int accent = idle ? MINT : SOFT;
         int dark = idle ? NAVY : 0xff222a33;
@@ -284,25 +298,42 @@ public final class RoomActivity extends NativeActivity {
 
     /** ARGB_8888 copy on arm64 yields little-endian, premultiplied RGBA bytes. */
     public void drawBoard(ByteBuffer pixels, boolean roomVisible, boolean movieVisible, boolean follow) {
-        paintBoard(pixels, roomVisible, movieVisible, follow, false, false);
+        paintBoard(pixels, roomVisible, movieVisible, follow, false, 0, 0);
     }
 
     /** Return the models for this exact atlas, four bits per slot, low slot first. */
-    public int drawOrbit(ByteBuffer pixels, boolean roomVisible, boolean movieVisible, boolean follow, boolean palm) {
-        return paintBoard(pixels, roomVisible, movieVisible, follow, true, palm);
+    public int drawOrbit(ByteBuffer pixels, boolean roomVisible, boolean movieVisible, boolean follow, int mode, int aim) {
+        return paintBoard(pixels, roomVisible, movieVisible, follow, true, mode, aim);
     }
 
     private int paintBoard(ByteBuffer pixels, boolean roomVisible, boolean movieVisible, boolean follow,
-                           boolean orbit, boolean palm) {
+                           boolean orbit, int mode, int aim) {
+        selectCanvas(orbit);
         dirty.set(false);
         minute = System.currentTimeMillis() / 60_000;
         targets.clear();
         canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR);
+        if (orbit && aim == 7) {
+            box(260, 204, 760, 312, 44, SLATE);
+            box(264, 208, 752, 304, 40, NAVY);
+            text("Wanna exit?", 640, 275, 52, PAPER, 676);
+            text("Return to Quest Home", 640, 333, 27, SOFT, 676);
+            box(302, 376, 326, 100, 26, MINT);
+            text("Stay", 465, 426, 34, NAVY, 278);
+            box(652, 376, 326, 100, 26, 0xff402a2b);
+            text(relay() ? "Exit Relay" : "Exit Orbit", 815, 426, 34, CORAL, 278);
+            targets.add(new Target(302, 376, 326, 100, 26, () -> 10));
+            targets.add(new Target(652, 376, 326, 100, 26, () -> 4));
+            pixels.rewind();
+            board.copyPixelsToBuffer(pixels);
+            pixels.rewind();
+            return -1; // Reserved modal layout in OrbitScene.
+        }
         if (orbit) {
             box(8, 4, 1264, 183, 34, NAVY);
             box(8, 527, 1264, 185, 34, NAVY);
         } else box(0, 0, 1280, 720, 42, NAVY);
-        header(roomVisible, follow, orbit, palm);
+        header(roomVisible, follow, orbit, mode, aim);
         List<Tile> all = catalog;
         List<Tile> shown = new ArrayList<>();
         int[] counts = new int[FILTERS.length];
@@ -325,7 +356,7 @@ public final class RoomActivity extends NativeActivity {
             layout |= (kind + 1) << (4 * i);
             tile(app, 40 + i % 4 * 304, 188 + i / 4 * 170, orbit);
         }
-        footer(movieVisible, orbit, palm);
+        footer(movieVisible, orbit, mode, aim);
         pixels.rewind();
         board.copyPixelsToBuffer(pixels);
         pixels.rewind();
@@ -363,7 +394,18 @@ public final class RoomActivity extends NativeActivity {
 
     private void line(int x, int y, int u, int v) { canvas.drawLine(x, y, u, v, paint); }
 
-    private void header(boolean roomVisible, boolean follow, boolean orbit, boolean palm) {
+    private void header(boolean roomVisible, boolean follow, boolean orbit, int mode, int aim) {
+        // AimDisplay in alignment.hpp. The target is at (640,55) in the flat header.
+        if (aim >= 1 && aim <= 4) {
+            String hand = (aim == 1 || aim == 3) ? "Left hand" : "Right hand";
+            String pose = aim <= 2 ? "Aim as for a button" : mode == 2 ? "Face palm here" : "Point here";
+            text(hand + "   ·   " + pose, 320, 55, 30, PAPER, 540);
+            stroke(MINT, 5);
+            canvas.drawCircle(640, 55, 31, paint);
+            box(634, 49, 12, 12, 6, PAPER);
+            text("Hold steady for one second", 962, 55, 30, MINT, 537);
+            return;
+        }
         stroke(MINT, 5);
         canvas.drawRoundRect(44, 44, 90, 81, 8, 8, paint);
         box(61, 29, 49, 39, 8, MINT);
@@ -371,16 +413,27 @@ public final class RoomActivity extends NativeActivity {
         box(272, 22, 176, 66, 22, follow ? MINT : SLATE);
         text(follow ? "Follow on" : "Follow off", 360, 55, 23, follow ? NAVY : PAPER, 154);
         targets.add(new Target(272, 22, 176, 66, 22, () -> 5));
-        for (int i = 0; i < 3; i++)
-            for (int j = 0; j < 2; j++) box(495 + i * 14, 44 + j * 14, 8, 8, 4, SOFT);
-        text("Grab here to move", 658, 55, 23, SOFT, 230);
+        if (mode == 0) {
+            for (int i = 0; i < 3; i++)
+                for (int j = 0; j < 2; j++) box(495 + i * 14, 44 + j * 14, 8, 8, 4, SOFT);
+            text("Grab here to move", 658, 55, 23, SOFT, 230);
+        } else {
+            box(462, 22, 174, 66, 22, SLATE);
+            box(648, 22, 174, 66, 22, SLATE);
+            text("Align cursor", 549, 55, 23, PAPER, 150);
+            text(mode == 1 ? "Align finger" : "Align palm", 735, 55, 23, PAPER, 150);
+            targets.add(new Target(462, 22, 174, 66, 22, () -> 8));
+            targets.add(new Target(648, 22, 174, 66, 22, () -> 9));
+        }
         int color = roomVisible ? MINT : CORAL;
         box(838, 29, 250, 52, 26, roomVisible ? SEA : 0xff402a2b);
         box(855, 48, 14, 14, 7, color);
         text(roomVisible ? "Passthrough on" : "Passthrough off", 976, 55, 22, color, 197);
         if (orbit) {
-            box(1100, 22, 140, 66, 22, palm ? MINT : SLATE);
-            text(palm ? "Palm on" : "Palm off", 1170, 55, 23, palm ? NAVY : PAPER, 120);
+            targets.add(new Target(838, 29, 250, 52, 26, () -> 7));
+            box(1100, 22, 140, 66, 22, mode != 0 ? MINT : SLATE);
+            text(mode == 1 ? "Reach" : mode == 2 ? "Palm" : "Pinch",
+                    1170, 55, 25, mode != 0 ? NAVY : PAPER, 120);
             targets.add(new Target(1100, 22, 140, 66, 22, () -> 6));
         } else text(LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm")), 1173, 55, 36, PAPER, 134);
     }
@@ -440,7 +493,7 @@ public final class RoomActivity extends NativeActivity {
         } else if (app.icon != null) canvas.drawBitmap(app.icon, x + 104, y + 18, null);
         else text(app.name.substring(0, app.name.offsetByCodePoints(0, 1)), x + 144, y + 58, 52, MINT, 88);
         String title = app.shortcut == 0 ? (orbit ? "Browser · Project" : app.name + " · Project site") : app.name;
-        text(title, x + 144, y + 124, orbit ? 24 : 26, PAPER, orbit ? 230 : 264);
+        text(title, x + 144, y + 124, orbit ? 28 : 26, PAPER, orbit ? 230 : 264);
         targets.add(new Target(x, y, 288, 154, 22, () -> {
             long now = SystemClock.uptimeMillis();
             if (now < nextLaunch) return 1;
@@ -452,7 +505,7 @@ public final class RoomActivity extends NativeActivity {
         }));
     }
 
-    private void footer(boolean movieVisible, boolean orbit, boolean palm) {
+    private void footer(boolean movieVisible, boolean orbit, int mode, int aim) {
         int row = orbit ? 563 : 548;
         text("Panels via", 116, row, 22, SOFT, 152);
         for (int i = 0; i < 2; i++) {
@@ -472,8 +525,17 @@ public final class RoomActivity extends NativeActivity {
                 : filter == 1 ? "System shortcuts and apps grouped by package name."
                 : hostPanels ? "Room can request up to two hosted panels." : "Meta controls Quest windows. Room can’t save their positions.";
         if (relay()) hint = movieVisible ? "Hide the window to end sharing." : "Open the receiver before sharing a window.";
-        if (palm) hint = "Face an open palm at the target. Hold, close, then twist.";
-        text(expires == 0 ? hint : n.text, 855, row, 23, expires == 0 ? SOFT : PAPER, 746);
+        if (mode == 2) hint = "Spread your fingers, face the panel, then close and twist.";
+        if (mode == 1) hint = "Point and poke to select. Close your fist to move and twist.";
+        if (aim > 0) {
+            hint = switch (aim) {
+                case 5 -> "Aim aligned. Recenter clears all adjustments.";
+                case 6 -> "Alignment timed out. Your previous aim is unchanged.";
+                default -> "Aim at the dot above. Keep your hand still.";
+            };
+        }
+        boolean showNotice = expires != 0 && aim == 0;
+        text(showNotice ? n.text : hint, 855, row, 23, showNotice ? PAPER : SOFT, 746);
 
         int dy = orbit ? 14 : 0;
         box(40, 584 + dy, 440, 96, 24, MINT);

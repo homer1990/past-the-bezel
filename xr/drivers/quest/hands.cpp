@@ -61,6 +61,9 @@ void Hands::open(XrInstance instance, XrSession session) {
 
 void Hands::cancel() {
     pinch_.fill(Pinch::blocked);
+#ifdef PTB_ORBIT
+    joints = {};
+#endif
 }
 
 void Hands::read(Input& input, XrSpace local, XrTime time) {
@@ -69,6 +72,7 @@ void Hands::read(Input& input, XrSpace local, XrTime time) {
     constexpr auto system = XR_HAND_TRACKING_AIM_SYSTEM_GESTURE_BIT_FB | XR_HAND_TRACKING_AIM_MENU_PRESSED_BIT_FB;
     const XrHandJointsLocateInfoEXT info{XR_TYPE_HAND_JOINTS_LOCATE_INFO_EXT, nullptr, local, time};
 #ifdef PTB_ORBIT
+    joints = {};
     bool systemGesture = false;
 #endif
     for (int i = 0; i < 2; ++i) {
@@ -77,60 +81,91 @@ void Hands::read(Input& input, XrSpace local, XrTime time) {
         if (hand.optical) hand = {};
 #ifdef PTB_ORBIT
         hand.palmSample.reset();
+        hand.legacyPalm.reset();
+        hand.buttonPinch = false;
+        hand.wipeKnuckle.reset();
 #endif
         if (hand.aim || !trackers_[i]) {
             pinch = Pinch::blocked;
             continue;
         }
 
-        XrHandJointLocationEXT joints[XR_HAND_JOINT_COUNT_EXT]{};
+        std::array<XrHandJointLocationEXT, XR_HAND_JOINT_COUNT_EXT> located{};
         XrHandTrackingAimStateFB aim{};
         aim.type = XR_TYPE_HAND_TRACKING_AIM_STATE_FB;
         XrHandJointLocationsEXT locations{XR_TYPE_HAND_JOINT_LOCATIONS_EXT, &aim, XR_FALSE,
-                                          XR_HAND_JOINT_COUNT_EXT, joints};
-        const auto& palm = joints[XR_HAND_JOINT_PALM_EXT];
+                                          XR_HAND_JOINT_COUNT_EXT, located.data()};
+        const auto& palm = located[XR_HAND_JOINT_PALM_EXT];
         if (locate_(trackers_[i], &info, &locations) != XR_SUCCESS || !locations.isActive) {
             pinch = Pinch::blocked;
             continue;
         }
 #ifdef PTB_ORBIT
+        joints[i] = located;
         systemGesture |= (aim.status & system) != 0;
 #endif
-        if ((aim.status & system) || (palm.locationFlags & tracked) != tracked || !valid(palm.pose)) {
+        if (aim.status & system) {
             pinch = Pinch::blocked;
             continue;
         }
 
-        const auto position = [&](int joint) -> std::optional<XrVector3f> {
-            const auto& j = joints[joint];
-            constexpr auto flags = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
+        const auto position = [&](int joint, bool inferred = false) -> std::optional<XrVector3f> {
+            const auto& j = located[joint];
+            const auto flags = XR_SPACE_LOCATION_POSITION_VALID_BIT |
+                               (inferred ? 0 : XR_SPACE_LOCATION_POSITION_TRACKED_BIT);
             if ((j.locationFlags & flags) != flags) return {};
             const auto& p = j.pose.position;
             if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) return {};
             return p;
         };
+        const bool palmTracked = (palm.locationFlags & tracked) == tracked && valid(palm.pose);
 #ifdef PTB_ORBIT
-        // A closed hand may have a fully tracked skeleton but no pinch ray.
+        // Keep the frame on tracked wrist and knuckles. The runtime can
+        // still estimate curled fingertips when they disappear into a fist.
         if (const auto wrist = position(XR_HAND_JOINT_WRIST_EXT)) {
             constexpr int proximal[] = {XR_HAND_JOINT_INDEX_PROXIMAL_EXT, XR_HAND_JOINT_MIDDLE_PROXIMAL_EXT,
                                         XR_HAND_JOINT_RING_PROXIMAL_EXT, XR_HAND_JOINT_LITTLE_PROXIMAL_EXT};
             constexpr int tip[] = {XR_HAND_JOINT_INDEX_TIP_EXT, XR_HAND_JOINT_MIDDLE_TIP_EXT,
                                    XR_HAND_JOINT_RING_TIP_EXT, XR_HAND_JOINT_LITTLE_TIP_EXT};
-            std::array<XrVector3f, 4> knuckles{}, tips{};
+            std::array<XrVector3f, 4> knuckles{};
+            FingerTips tips{};
             bool complete = true;
             for (int f = 0; f < 4; ++f) {
-                const auto k = position(proximal[f]), t = position(tip[f]);
-                if (!k || !t) {
+                const auto k = position(proximal[f], f == 1 || f == 2);
+                if (!k) {
                     complete = false;
                     break;
                 }
                 knuckles[f] = *k;
-                tips[f] = *t;
+                tips[f] = position(tip[f], true);
             }
-            if (complete) hand.palmSample = samplePalm(palm.pose, *wrist, knuckles, tips);
+            if (complete) {
+                hand.palmSample = samplePalm(*wrist, knuckles, tips);
+                if (hand.palmSample && hand.palmSample->shape == Hand::PalmSample::point &&
+                    !position(tip[0])) hand.palmSample->shape = Hand::PalmSample::obscured;
+                // A fist can assert the runtime's index pinch bit before
+                // the grip detector has even seen a target.
+                int extended = 0;
+                const auto fromWrist = [&](XrVector3f p) {
+                    return std::hypot(p.x-wrist->x, p.y-wrist->y, p.z-wrist->z);
+                };
+                for (int f = 1; f < 4; ++f) {
+                    if (tips[f] && fromWrist(*tips[f]) > 1.32f * fromWrist(knuckles[f])) ++extended;
+                }
+                constexpr auto competing = XR_HAND_TRACKING_AIM_MIDDLE_PINCHING_BIT_FB |
+                    XR_HAND_TRACKING_AIM_RING_PINCHING_BIT_FB | XR_HAND_TRACKING_AIM_LITTLE_PINCHING_BIT_FB;
+                hand.buttonPinch = extended >= 2 && !(aim.status & competing);
+                if (palmTracked)
+                    hand.legacyPalm = sampleLegacyPalm(palm.pose, *wrist, knuckles, tips);
+                if (palmTracked && extended == 3 && position(tip[0]) &&
+                    !(aim.status & (competing | XR_HAND_TRACKING_AIM_INDEX_PINCHING_BIT_FB))) {
+                    if (fromWrist(*tips[0]) > 1.32f * fromWrist(knuckles[0]))
+                        hand.wipeKnuckle = position(proximal[1]);
+                }
+            }
         }
 #endif
-        if (!(aim.status & XR_HAND_TRACKING_AIM_VALID_BIT_FB) || !valid(aim.aimPose)) {
+        if (!palmTracked || !(aim.status & XR_HAND_TRACKING_AIM_VALID_BIT_FB) || !valid(aim.aimPose)) {
             pinch = Pinch::blocked;
             continue;
         }
@@ -155,7 +190,12 @@ void Hands::read(Input& input, XrSpace local, XrTime time) {
         hand.grip = pinch == Pinch::grabbing ? 1.f : 0.f;
     }
 #ifdef PTB_ORBIT
-    if (systemGesture) for (auto& hand : input.hands) hand.palmSample.reset();
+    if (systemGesture) for (auto& hand : input.hands) {
+        hand.palmSample.reset();
+        hand.legacyPalm.reset();
+        hand.buttonPinch = false;
+        hand.wipeKnuckle.reset();
+    }
 #endif
 }
 

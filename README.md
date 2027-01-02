@@ -18,9 +18,9 @@ The [KWin script](kwin/README.md) moves an already-open floating window between 
 
 ## Headset experiments
 
-[Relay 0.12](xr/relay/README.md) connects a Linux sender to Orbit’s workspace on Quest 3. Start with a test pattern, then share a disposable window through the desktop picker. The headset controls placement while keyboard and mouse input stay on the PC. [Get the sender and Relay APK](https://github.com/homer1990/past-the-bezel/actions/runs/53243639640).
+[Relay 0.13](xr/relay/README.md) connects a Linux sender to Orbit’s workspace on Quest 3. Start with a test pattern, then share a disposable window through the desktop picker. The headset controls placement while keyboard and mouse input stay on the PC. [Get the sender and Relay APK](https://github.com/homer1990/past-the-bezel/actions/workflows/quest-relay.yml?query=branch%3Aexperiment%2Fopenxr-panel).
 
-[Orbit 0.11](xr/README.md#orbit-and-room) puts miniature 3D objects between two floating control bars. Lean to see behind a folder, pinch its label to open it, or try moving the whole launcher with a fist. It installs alongside Room 0.10. [Get the Orbit test build](https://github.com/homer1990/past-the-bezel/actions/runs/53234089324).
+[Orbit Reach 0.13](xr/README.md#orbit-and-room) puts miniature 3D objects between two floating control bars. Point and poke to select, make a fist to move and twist a window, or wipe down with an open hand to close it. It installs alongside Orbit 0.11 and Room 0.10. [Get the Orbit test build](https://github.com/homer1990/past-the-bezel/actions/workflows/quest-orbit.yml?query=branch%3Aexperiment%2Fopenxr-panel).
 
 ![Orbit at an angle with two curved rows of sculpted shortcuts between its controls](docs/quest-orbit.png)
 

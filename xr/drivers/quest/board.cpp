@@ -31,7 +31,7 @@ void Board::open(void* vm, void* activity) {
     draw_ = env_->GetMethodID(cls, "drawBoard", "(Ljava/nio/ByteBuffer;ZZZ)V");
     require(draw_, "No board painter");
 #ifdef PTB_ORBIT
-    drawOrbit_ = env_->GetMethodID(cls, "drawOrbit", "(Ljava/nio/ByteBuffer;ZZZZ)I");
+    drawOrbit_ = env_->GetMethodID(cls, "drawOrbit", "(Ljava/nio/ByteBuffer;ZZZII)I");
     require(drawOrbit_, "No Orbit atlas painter");
 #endif
 #ifdef PTB_RELAY
@@ -44,7 +44,7 @@ void Board::open(void* vm, void* activity) {
 
 #ifdef PTB_RELAY
 std::span<const std::uint8_t> Board::relayStatus(int status) {
-    // The status card is uploaded before changes() can reuse the scratch buffer.
+    // Keep status pixels separate from the stereo atlas until both have been staged.
     auto bytes = env_->NewDirectByteBuffer(pixels_.data(), static_cast<jlong>(pixels_.size()));
     require(bytes, "Cannot map Relay status pixels");
     env_->CallVoidMethod(activity_, status_, bytes, status);
@@ -56,37 +56,45 @@ std::span<const std::uint8_t> Board::relayStatus(int status) {
 
 Command Board::select(int x, int y) {
     int code = env_->CallIntMethod(activity_, select_, x, y);
-    require(code >= 0 && code <= (orbit_ ? 6 : 5), "Invalid Room command");
+    require(code >= 0 && code <= (orbit_ ? 10 : 5), "Invalid Room command");
     if (code) dirty_ = true;
     return static_cast<Command>(code);
 }
 
 std::span<const std::uint8_t> Board::changes(bool room, bool media, bool follow, XrTime time,
-                                             bool orbit, bool palm) {
+                                             bool orbit, GrabMode mode, AimDisplay aim) {
     if (time >= nextCheck_) {
         nextCheck_ = time + 200'000'000;
         if (env_->CallBooleanMethod(activity_, changed_)) dirty_ = true;
         require(true, "Cannot check board");
     }
     if (!dirty_ && room == room_ && media == media_ && follow == follow_ &&
-        orbit == orbit_ && palm == palm_) return {};
-    auto bytes = env_->NewDirectByteBuffer(pixels_.data(), static_cast<jlong>(pixels_.size()));
+        orbit == orbit_ && mode == mode_ && aim == aim_) return {};
+#ifdef PTB_ORBIT
+    if (orbit) stereo_.resize(4 * Panel::bytes);
+    auto& buffer = orbit ? stereo_ : pixels_;
+#else
+    auto& buffer = pixels_;
+#endif
+    auto bytes = env_->NewDirectByteBuffer(buffer.data(), static_cast<jlong>(buffer.size()));
     require(bytes, "Cannot map board pixels");
 #ifdef PTB_ORBIT
     if (orbit)
-        page_ = static_cast<std::uint32_t>(env_->CallIntMethod(activity_, drawOrbit_, bytes, room, media, follow, palm));
+        page_ = static_cast<std::uint32_t>(env_->CallIntMethod(activity_, drawOrbit_, bytes, room, media, follow,
+            static_cast<jint>(mode), static_cast<jint>(aim)));
     else
 #endif
         env_->CallVoidMethod(activity_, draw_, bytes, room, media, follow);
     orbit_ = orbit;
-    palm_ = palm;
+    mode_ = mode;
+    aim_ = aim;
     env_->DeleteLocalRef(bytes);
     require(true, "Cannot draw board");
     dirty_ = false;
     room_ = room;
     media_ = media;
     follow_ = follow;
-    return pixels_;
+    return buffer;
 }
 
 } // namespace ptb::detail

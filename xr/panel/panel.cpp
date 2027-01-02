@@ -14,6 +14,8 @@
 #include "drivers/quest/passthrough.hpp"
 #ifdef PTB_ORBIT
 #include "orbit_renderer.hpp"
+#include "workspace/hand_mask.hpp"
+#include "card.hpp"
 #ifdef PTB_RELAY
 #include "android/jpeg.hpp"
 #include "relay/presentation.hpp"
@@ -58,6 +60,7 @@ struct Panel::Impl {
     std::vector<XrSwapchainImageVulkan2KHR> images;
     State state = State::waiting;
     bool hasImage = false;
+    bool ready = false;
     bool stopping = false;
 #ifdef XR_USE_PLATFORM_ANDROID
     std::optional<detail::Controls> controls;
@@ -67,6 +70,8 @@ struct Panel::Impl {
 #ifdef PTB_ROOM
 #ifdef PTB_ORBIT
     OrbitScene scene;
+    std::vector<OrbitVertex> handMask;
+    bool needHints = true, singleHandHints = false;
     std::optional<detail::OrbitRenderer> orbit;
     void flatLauncher(const std::exception& error) {
         __android_log_print(ANDROID_LOG_WARN, "PastTheBezel", "Orbit unavailable, using Room: %s", error.what());
@@ -423,7 +428,27 @@ Panel::State Panel::poll() {
 #ifdef PTB_ROOM
     if (p.workspace.exiting()) return p.state = State::finished;
 #endif
+#if defined(PTB_ORBIT) && !defined(PTB_RELAY)
+    if (p.stopping) {
+        // The owner released the decoder on the previous waiting result.
+        // Keep the session, spaces and workspace alive across IDLE.
+        p.graphics.drain();
+        p.stopping = false;
+        check(xrEndSession(p.session), "Suspend headset session");
+    }
+    // READY can arrive before Android restores the activity and window.
+    const bool canBegin = p.resumed;
+#else
+    constexpr bool canBegin = true;
+#endif
     while (p.state != State::finished) {
+        if (p.ready && canBegin) {
+            XrSessionBeginInfo begin{XR_TYPE_SESSION_BEGIN_INFO};
+            begin.primaryViewConfigurationType = stereo;
+            check(xrBeginSession(p.session, &begin), "Begin headset session");
+            p.ready = false;
+            p.state = State::running;
+        }
         XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
         auto result = xrPollEvent(p.instance, &event);
         if (result == XR_EVENT_UNAVAILABLE) break;
@@ -435,7 +460,12 @@ Panel::State Panel::poll() {
         if (event.type != XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) continue;
         const auto& change = reinterpret_cast<const XrEventDataSessionStateChanged&>(event);
         if (change.session != p.session) continue;
+        p.ready = change.state == XR_SESSION_STATE_READY;
 #ifdef XR_USE_PLATFORM_ANDROID
+#if defined(PTB_ORBIT) && !defined(PTB_RELAY)
+        __android_log_print(ANDROID_LOG_INFO, "PastTheBezel", "Orbit XR state %d, resumed %d",
+                            static_cast<int>(change.state), p.resumed);
+#endif
 #ifdef PTB_RELAY
         if (p.focused && change.state != XR_SESSION_STATE_FOCUSED && p.relayView)
             p.relayView->stop();
@@ -445,18 +475,17 @@ Panel::State Panel::poll() {
         p.visible = change.state == XR_SESSION_STATE_VISIBLE || change.state == XR_SESSION_STATE_FOCUSED;
 #endif
         switch (change.state) {
-        case XR_SESSION_STATE_READY: {
-            XrSessionBeginInfo begin{XR_TYPE_SESSION_BEGIN_INFO};
-            begin.primaryViewConfigurationType = stereo;
-            check(xrBeginSession(p.session, &begin), "Begin headset session");
-            p.state = State::running;
-            break;
-        }
         case XR_SESSION_STATE_STOPPING:
             p.stopping = true;
-            // Another session requires fresh sharing consent.
+#if defined(PTB_ORBIT) && !defined(PTB_RELAY)
+            // Headset removal can mean STOPPING -> IDLE -> READY.
+            p.room.setRunning(false);
+            return p.state = State::waiting;
+#else
+            // Another sharing session requires fresh consent.
             p.state = State::finished;
             break;
+#endif
         case XR_SESSION_STATE_EXITING:
         case XR_SESSION_STATE_LOSS_PENDING:
             p.state = State::finished;
@@ -500,7 +529,11 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
     quad.subImage.imageRect.extent = {width, height};
 #ifdef XR_USE_PLATFORM_ANDROID
 #ifdef PTB_ROOM
+#ifdef PTB_ORBIT
+    room.setRunning(resumed && visible && workspace.passthrough());
+#else
     room.setRunning(resumed && visible);
+#endif
 #endif
     readControls(frame);
 #ifdef PTB_RELAY
@@ -528,9 +561,14 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
     quad.size = {1.3f, 1.3f * height / width};
 #endif
 
-    const bool upload = frame.shouldRender && !rgba.empty();
+    bool upload = frame.shouldRender && !rgba.empty();
     if (upload) {
-        transfer(swapchain, images, rgba);
+#ifdef PTB_ORBIT
+        // Orbit stages the pixels once in its own pass. Flat Room still
+        // needs a separate compositor swapchain.
+        if (!orbit)
+#endif
+            transfer(swapchain, images, rgba);
         hasImage = true;
     }
     XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
@@ -546,26 +584,15 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
         const auto* background = room.layer();
         if (background)
             layers[end.layerCount++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(background);
-#ifdef PTB_ORBIT
-        const XrCompositionLayerProjection* projection = nullptr;
-        if (orbit) {
-            try {
-                auto pixels = board.changes(background != nullptr, workspace.mediaShown(),
-                    workspace.following(), frame.predictedDisplayTime, true, workspace.palmEnabled());
-                scene.page(board.page());
-                projection = orbit->draw(local, frame.predictedDisplayTime, workspace.board().pose(),
-                    workspace.board().width(), scene.changes(workspace.hovered()), pixels);
-            } catch (const std::exception& error) {
-                flatLauncher(error);
-            }
-        }
-        if (!orbit)
-#endif
-        {
+        auto paintFlat = [&] {
             auto pixels = board.changes(background != nullptr, workspace.mediaShown(),
                                         workspace.following(), frame.predictedDisplayTime);
             if (!pixels.empty()) transfer(launcher, boardImages, pixels);
-        }
+        };
+#ifdef PTB_ORBIT
+        if (!orbit)
+#endif
+            paintFlat();
 
         menu = quad;
         menu.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
@@ -575,14 +602,13 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
         movie = quad;
         movie.pose = workspace.media().pose();
         movie.size = {workspace.media().width(), workspace.media().height()};
-        if (workspace.mediaShown() && !workspace.mediaOnTop()) add(movie);
+        bool showMovie = workspace.mediaShown();
 #ifdef PTB_ORBIT
-        if (projection)
-            layers[end.layerCount++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(projection);
-        else if (!orbit)
+        if (workspace.confirming()) showMovie = false;
 #endif
-            add(menu);
-        if (workspace.mediaShown() && workspace.mediaOnTop()) add(movie);
+        if (showMovie && !workspace.mediaOnTop()) add(movie);
+        add(menu);
+        if (showMovie && workspace.mediaOnTop()) add(movie);
 #else
         add(quad);
 #endif
@@ -613,8 +639,8 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
 #ifdef PTB_ORBIT
             if (const auto palm = workspace.palmPointer()) {
                 cursor = palm;
-                engaged = workspace.palmHolding();
-                pointerScale = 0.058f;
+                engaged = workspace.palmHolding() || workspace.poked();
+                pointerScale = workspace.palmArmed() ? 0.058f : 0.029f;
             }
 #endif
             const std::uint32_t needed = handle || cursor ? 1u : 0u;
@@ -663,10 +689,75 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
             }
         }
 #endif
+#ifdef PTB_ORBIT
+        if (orbit) {
+            // Assemble legacy quads first so a failed stereo pass can fall
+            // back in this very frame. Only the wrist shortcut and a decoder
+            // using a direct Android Surface need separate compositor layers.
+            const bool direct = target != swapchain;
+            try {
+                auto pixels = board.changes(background != nullptr, workspace.mediaShown(),
+                    workspace.following(), frame.predictedDisplayTime, true, workspace.mode(), workspace.aimDisplay());
+                scene.page(board.page());
+                handMask.clear();
+                if (background && hands && resumed && focused)
+                    for (const auto& joints : hands->joints) appendHandMask(handMask, joints);
+
+                std::array<XrCompositionLayerQuad, 4> sprites;
+                std::size_t spriteCount = 0;
+                bool wristVisible = false;
+                for (std::uint32_t i = 0; i < end.layerCount; ++i) {
+                    if (layers[i]->type != XR_TYPE_COMPOSITION_LAYER_QUAD) continue;
+                    const auto* q = reinterpret_cast<const XrCompositionLayerQuad*>(layers[i]);
+                    if (q == &watch) wristVisible = true;
+                    else if (!direct && q->subImage.swapchain == hints) sprites.at(spriteCount++) = *q;
+                }
+                std::vector<std::uint8_t> controlsImage;
+                const bool single = workspace.mode() != GrabMode::pinch;
+                if (spriteCount && (needHints || single != singleHandHints)) {
+                    controlsImage = hintAtlas(single);
+                    singleHandHints = single;
+                }
+                const detail::OrbitLayers extra{handMask, showMovie && !direct ? &movie : nullptr,
+                    rgba, {sprites.data(), spriteCount}, controlsImage, workspace.mediaOnTop()};
+                const auto* projection = orbit->draw(local, frame.predictedDisplayTime, workspace.board().pose(),
+                    workspace.board().width(), scene.changes(workspace.hovered()), pixels, extra);
+                // Invalid eye tracking stages pixels but submits no projection.
+                // Keep the decoder frame pending and never ACK it to Relay.
+                if (!projection) upload = false;
+                if (!controlsImage.empty()) needHints = false;
+                // Keep the relative order of any native layers still in use.
+                std::uint32_t used = 0;
+                for (std::uint32_t i = 0; i < end.layerCount; ++i) {
+                    if (layers[i] == reinterpret_cast<const XrCompositionLayerBaseHeader*>(&menu)) {
+                        if (projection)
+                            layers[used++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(projection);
+                    } else if (direct || layers[i]->type == XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB ||
+                               (wristVisible && layers[i] == reinterpret_cast<const XrCompositionLayerBaseHeader*>(&watch))) {
+                        layers[used++] = layers[i];
+                    }
+                }
+                end.layerCount = used;
+            } catch (const std::exception& error) {
+                flatLauncher(error);
+                // Never reuse an earlier desktop when switching renderers.
+                if (upload) transfer(swapchain, images, rgba);
+                else {
+#ifdef PTB_RELAY
+                    link.stop();
+                    transfer(swapchain, images, board.relayStatus(static_cast<int>(relay::View::waiting)));
+#else
+                    transfer(swapchain, images, testCard());
+#endif
+                }
+                paintFlat();
+            }
+        }
+#endif
     }
     check(xrEndFrame(session, &end), "Present panel");
 #ifdef PTB_RELAY
-    if (upload) link.submitted();
+    if (upload && !workspace.confirming()) link.submitted();
 #endif
     return upload;
 }

@@ -6,15 +6,20 @@
 #pragma once
 
 #include "panel/placement.hpp"
+#include "alignment.hpp"
 #ifdef PTB_ORBIT
 #include "palm.hpp"
+#include "poke.hpp"
+#include "wipe.hpp"
 #endif
 
 namespace ptb {
 
 // Board content and app activation are supplied by the device driver.
 // x,y refer to top-left-origin pixels on the launcher's 1280 × 720 surface.
-enum class Command { drag, redraw, toggleMedia, recenter, exit, toggleFollow, togglePalm };
+enum class Command { drag, redraw, toggleMedia, recenter, exit, toggleFollow, togglePalm, togglePassthrough,
+                     alignCursor, alignGesture, stay };
+enum class GrabMode { pinch, reach, palm };
 class Launcher {
 public:
     virtual Command select(int x, int y) = 0;
@@ -40,19 +45,44 @@ public:
     void setOrbit(const OrbitScene* scene) {
         cancel();
         board_.orbit_ = scene;
-        palmEnabled_ = false;
+        if (scene) following_ = false;
+        passthrough_ = true;
+        mode_ = scene ? GrabMode::reach : GrabMode::pinch;
     }
     int hovered() const {
         return !mediaActive_ && !board_.grabbed() && board_.point_ ? board_.point_->slot : -1;
     }
-    bool palmEnabled() const { return palmEnabled_; }
+    bool passthrough() const { return passthrough_; }
+    bool confirming() const { return confirming_; }
+    AimDisplay aimDisplay() const { return confirming_ ? AimDisplay::confirmExit : alignment_.display(); }
+    GrabMode mode() const { return mode_; }
+    bool palmArmed() const { return wipe_.armed() || (!confirming_ && palm_.armed()); }
+    bool poked() const { return flash_ > 0; }
     bool palmHolding() const { return palm_.holding(); }
-    std::optional<XrPosef> palmPointer() const { return palm_.pointer(); }
+    std::optional<XrPosef> palmPointer() const { return wipePointer_ ? wipePointer_ : palm_.pointer(); }
 #endif
 private:
 #ifdef PTB_ORBIT
+    struct Tap {
+        bool ready = false;
+        std::optional<XrPosef> press;
+    };
+    std::array<Tap, 2> taps_{};
+    void buttonsOnly(Input& in);
     PalmGrab palm_;
-    bool palmEnabled_ = false;
+    AimAlignment alignment_;
+    Wipe wipe_;
+    bool wipeMedia_ = false, confirming_ = false;
+    int wipeHand_ = -1, releasedHand_ = -1;
+    std::optional<XrPosef> wipePointer_;
+    void clearWipe();
+    bool wipe(const Input& in, float dt);
+    Poke poke_;
+    int pokeTarget_ = -1;
+    float flash_ = 0;
+    void point(const Input& in, float dt, Launcher& launcher);
+    GrabMode mode_ = GrabMode::pinch;
+    bool passthrough_ = true;
 #endif
     Placement board_, media_;
     bool mediaShown_ = false, mediaFront_ = false, mediaActive_ = false;
@@ -61,6 +91,7 @@ private:
     std::optional<XrPosef> watch_;
     std::optional<XrVector3f> reference_;
 
+    void command(Command action, const Input& in);
     void arrange(const XrPosef& head);
     bool recall(const Input& input);
     void follow(XrVector3f head, float dt);

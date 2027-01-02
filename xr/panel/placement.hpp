@@ -24,10 +24,15 @@ struct Hand {
     std::optional<XrVector3f> wrist, indexTip;
     // Independent of the pinch ray, which may disappear when making a fist.
     struct PalmSample {
-        XrPosef aim; // -Z points out of the palm
-        enum Shape { spread, curling, fist } shape;
+        enum Shape { point, spread, open, curling, fist, obscured } shape;
+        XrPosef aim;  // -Z follows the extended index or the palm normal
+        XrPosef grip; // Reach uses the wrist/knuckle frame, Palm uses its aim
     };
-    std::optional<PalmSample> palmSample;
+    std::optional<PalmSample> palmSample, legacyPalm;
+    // The other fingers must stay extended for a deliberate button pinch.
+    bool buttonPinch = false;
+    // Present only for an open hand with all fingers extended.
+    std::optional<XrVector3f> wipeKnuckle;
 };
 
 struct Input {
@@ -76,6 +81,7 @@ private:
     };
 #ifdef PTB_ORBIT
     const OrbitScene* orbit_ = nullptr;
+    int cursorHand_ = 1; // May temporarily differ from the last deliberate input.
 #endif
     std::optional<Hit> flatHit(const XrPosef& aim, bool toolbar) const;
     std::optional<Hit> hit(const XrPosef& aim, bool toolbar) const;

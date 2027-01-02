@@ -1,4 +1,4 @@
-# Relay 0.12
+# Relay 0.13
 
 Mirror a single window from a Linux desktop into Past the Bezel on Quest 3. The application stays on the PC. Your keyboard and mouse still work there. Grab, tilt and resize its image on the headset using Orbit’s controls.
 
@@ -20,7 +20,7 @@ adb install ptb-quest-relay.apk
 4. Run `./share-window --window`. Pick one disposable text editor window in the desktop portal. Type in the editor on your PC, move it and cover it with another window. Check that the selected content updates and no other application appears. The original window stays visible on your desktop.
 5. Stop with **Ctrl+C**, **Hide window**, or the desktop sharing indicator. Pausing, closing the panel or leaving Relay's foreground also ends the session. After resuming, run the sender again and approve a fresh capture.
 
-The launcher, positioning, pinches, optional palm controls and passthrough remain local. The stream occupies the former Motion panel. This test does not send input or audio, move the original desktop window, or capture a monitor. Keep private information out of any shared application, including child dialogs.
+The [Orbit hand controls](../README.md#hand-controls) and passthrough remain local. Pokes operate launcher and playback buttons only. Wiping the shared panel down stops the share and leaves the original application running. The stream occupies the former Motion panel. This test does not send input or audio, move the original desktop window, or capture a monitor. Keep private information out of any shared application, including child dialogs.
 
 ## If it stops
 

@@ -23,6 +23,12 @@ int pixel(float fraction, int extent) {
 void Workspace::cancel() {
 #ifdef PTB_ORBIT
     palm_.cancel();
+    clearWipe();
+    confirming_ = false;
+    alignment_.cancel();
+    poke_.cancel();
+    flash_ = 0;
+    taps_ = {};
 #endif
     board_.cancelGrab();
     media_.cancelGrab();
@@ -43,6 +49,12 @@ void Workspace::setMediaShown(bool shown) {
 void Workspace::arrange(const XrPosef& head) {
 #ifdef PTB_ORBIT
     palm_.cancel();
+    clearWipe();
+    confirming_ = false;
+    alignment_.cancel();
+    poke_.cancel();
+    flash_ = 0;
+    taps_ = {};
 #endif
     board_.recenter(head);
     board_.width_ = 1.25f;
@@ -114,19 +126,231 @@ bool Workspace::recall(const Input& in) {
     return true;
 }
 
+#ifdef PTB_ORBIT
+// These modes reserve motion for the fist, starting before dwell. A
+// provisional pinch becomes one UI click only on a clean release. A curl,
+// loss of aim or a second pinching finger permanently vetoes that press.
+void Workspace::buttonsOnly(Input& in) {
+    for (int i=0; i<2; ++i) {
+        auto& hand = in.hands[i];
+        auto& tap = taps_[i];
+        hand.stick = {};
+        hand.center = false;
+        hand.wrist.reset();
+        if (!hand.optical || !hand.aim || !hand.grip) {
+            tap = {};
+            continue;
+        }
+        const bool down = *hand.grip > .35f;
+        hand.grip = 0;
+        if (!hand.buttonPinch) {
+            tap = {};
+        } else if (down) {
+            if (tap.ready) tap.press = hand.aim;
+            tap.ready = false;
+        } else {
+            if (tap.press) {
+                hand.aim = tap.press;
+                hand.grip = 1;
+            }
+            tap = {true, {}};
+        }
+    }
+}
+#endif
+
+void Workspace::command(Command action, const Input& in) {
+    switch (action) {
+    case Command::toggleMedia:
+        mediaShown_ = !mediaShown_;
+        if (!mediaShown_) media_.paused_ = false;
+        arrange(in.head.value_or(origin));
+        break;
+    case Command::recenter:
+#ifdef PTB_ORBIT
+        alignment_ = {};
+#endif
+        arrange(in.head.value_or(origin));
+        break;
+    case Command::toggleFollow:
+        following_ = !following_;
+        reference_.reset();
+        break;
+#ifdef PTB_ORBIT
+    case Command::alignGesture:
+    case Command::alignCursor:
+        cancel();
+        alignment_.start(board_.preferred_, action == Command::alignCursor ? AimAlignment::cursor :
+                 mode_ == GrabMode::reach ? AimAlignment::finger : AimAlignment::palm);
+        break;
+    case Command::stay:
+        cancel();
+        break;
+    case Command::togglePassthrough:
+        passthrough_ = !passthrough_;
+        break;
+    case Command::togglePalm:
+        cancel();
+        following_ = false;
+        mode_ = mode_ == GrabMode::pinch ? GrabMode::reach :
+                mode_ == GrabMode::reach ? GrabMode::palm : GrabMode::pinch;
+        break;
+#endif
+    case Command::exit:
+#ifdef PTB_ORBIT
+        if (mode_ == GrabMode::reach && !confirming_) {
+            cancel();
+            confirming_ = true;
+            mediaActive_ = false;
+            break;
+        }
+#endif
+        exiting_ = true;
+        break;
+    default: break;
+    }
+}
+
+#ifdef PTB_ORBIT
+void Workspace::clearWipe() {
+    wipe_.cancel();
+    wipeHand_ = -1;
+    wipePointer_.reset();
+}
+
+bool Workspace::wipe(const Input& in, float dt) {
+    if (releasedHand_ >= 0 && !in.hands[releasedHand_].wipeKnuckle) releasedHand_ = -1;
+    if (mode_ != GrabMode::reach || confirming_ || !in.head || releasedHand_ >= 0) {
+        clearWipe();
+        return false;
+    }
+    for (int id : {board_.preferred_, 1-board_.preferred_}) {
+        if (wipe_.armed() && id != wipeHand_) continue;
+        const auto& h = in.hands[id];
+        if (!h.wipeKnuckle || !h.legacyPalm || !h.palmSample ||
+            h.legacyPalm->shape != Hand::PalmSample::spread) continue;
+        const auto& palm = h.legacyPalm->aim;
+        const auto wrist = h.palmSample->grip.position;
+        // An upright hand facing out, with all four fingers extended.
+        const auto& q = palm.orientation;
+        const auto p = palm.position, eye = in.head->position;
+        const float outward = -2*(q.x*q.z+q.w*q.y)*(p.x-eye.x) - 2*(q.y*q.z-q.w*q.x)*(p.y-eye.y)
+            + (2*(q.x*q.x+q.y*q.y)-1)*(p.z-eye.z);
+        if (h.wipeKnuckle->y < wrist.y+.025f || outward < .55f*distance(p,eye)) continue;
+        if (!wipe_.armed()) {
+            auto board = board_.hit(palm, false);
+            if (!board) board = board_.flatHit(palm, false);
+            const auto media = mediaShown_ ? media_.hit(palm, false) : std::nullopt;
+            if (!board && !media) continue;
+            const bool movie = media && (!board || media->distance < board->distance ||
+                               (media->distance == board->distance && mediaFront_));
+            if (wipeHand_ != id || wipeMedia_ != movie) clearWipe();
+            wipeHand_ = id;
+            wipeMedia_ = movie;
+            const auto& panel = movie ? media_ : board_;
+            const float t = (movie ? media : board)->distance - .003f;
+            wipePointer_ = XrPosef{panel.pose().orientation,
+                {p.x-2*t*(q.x*q.z+q.w*q.y), p.y-2*t*(q.y*q.z-q.w*q.x), p.z+t*(2*(q.x*q.x+q.y*q.y)-1)}};
+        }
+        // Freeze the target as soon as the ring grows. A wipe may travel
+        // across the other window or leave both rectangles before release.
+        mediaActive_ = wipeMedia_;
+        board_.cancelGrab();
+        media_.cancelGrab();
+        taps_ = {};
+        reference_.reset();
+        if (wipe_.update(id, palm, wrist, *h.wipeKnuckle, dt)) {
+            releasedHand_ = id;
+            board_.preferred_ = media_.preferred_ = id;
+            if (wipeMedia_) command(Command::toggleMedia, in);
+            else command(Command::exit, in);
+        }
+        return true;
+    }
+    clearWipe();
+    return false;
+}
+
+void Workspace::point(const Input& in, float dt, Launcher& launcher) {
+    // All distances are measured at the hand. A far button takes the same
+    // short forward stroke as a near one. Only the captured ray may press.
+    const int hand = palm_.owner();
+    if (mode_ != GrabMode::reach || hand < 0 || !palm_.pointer() || palm_.holding()) {
+        poke_.cancel();
+        return;
+    }
+    const auto& sample = in.hands[hand].palmSample;
+    if (!sample || sample->shape != Hand::PalmSample::point) {
+        poke_.cancel();
+        return;
+    }
+    auto& surface = mediaActive_ ? media_ : board_;
+    auto hit = surface.hit(sample->aim, mediaActive_ && in.toolbar);
+    if (!hit || (mediaActive_ && hit->target == Placement::Target::panel)) {
+        poke_.cancel();
+        return;
+    }
+    surface.optical_ = true;
+    surface.point_ = hit; // Highlight the same model that receives the poke.
+    const int target = mediaActive_ ? 10 + static_cast<int>(hit->target) : hit->slot;
+    if (target != pokeTarget_) poke_.cancel();
+    pokeTarget_ = target;
+    if (!poke_.update(hand, sample->aim, sample->grip.position, palm_.pointer()->position, dt)) return;
+    board_.preferred_ = media_.preferred_ = hand;
+    flash_ = .105f;
+    if (!mediaActive_) {
+        const auto action = launcher.select(pixel(hit->u + .5f, 1280), pixel(.5f - hit->v, 720));
+        command(action, in);
+    } else if (hit->target == Placement::Target::pause) {
+        media_.paused_ = !media_.paused_;
+    } else if (hit->target == Placement::Target::center && in.head) {
+        cancel();
+        media_.recenter(*in.head);
+    } else if (hit->target == Placement::Target::home) {
+        mediaShown_ = media_.paused_ = false;
+        arrange(in.head.value_or(origin));
+    }
+}
+#endif
+
 void Workspace::update(Input in, float dt, Launcher& launcher) {
     if (exiting_) return;
     dt = std::clamp(dt, 0.f, 0.05f);
     if (!initialized_ && in.head) arrange(*in.head);
 #ifdef PTB_ORBIT
-    if (palmEnabled_ && !board_.grabbed() && !media_.grabbed() &&
-        palm_.update(in, dt, board_, mediaShown_ ? &media_ : nullptr, mediaFront_)) {
+    flash_ = std::max(0.f, flash_ - dt);
+    // Anchor the reference to the painted dot on the upper bar, including
+    // after a board move, tilt or resize. No action escapes calibration.
+    const auto dot = board_.offset(0, board_.width() * (360-55) / 1280.f, 0).position;
+    if (alignment_.update(in, dt, dot)) return;
+    if (confirming_) {
+        // Only a new point and poke, a button click or controller press
+        // can answer. A fist cannot move the prompt or the hidden media.
+        for (auto& h : in.hands) {
+            if (h.palmSample && h.palmSample->shape != Hand::PalmSample::point)
+                h.palmSample.reset();
+        }
+    }
+    if (mode_ != GrabMode::pinch) buttonsOnly(in);
+    if (mode_ != GrabMode::pinch && !board_.grabbed() && !media_.grabbed() &&
+        palm_.update(in, dt, board_, mediaShown_ && !confirming_ ? &media_ : nullptr, mediaFront_, mode_ == GrabMode::palm)) {
+        clearWipe();
+        taps_ = {};
         mediaActive_ = palm_.mediaActive();
         if (palm_.holding()) mediaFront_ = mediaActive_;
         watch_.reset();
         watchReady_ = false;
         reference_.reset();
+        point(in, dt, launcher);
         return;
+    }
+    poke_.cancel();
+    if (wipe(in, dt)) return;
+    // An extended finger missing the launcher must not suddenly show a
+    // different ray from that same hand a few centimetres to one side.
+    if (mode_ == GrabMode::reach) {
+        for (auto& h : in.hands)
+            if (h.palmSample && h.palmSample->shape == Hand::PalmSample::point) h.aim.reset();
     }
 #endif
     if (in.hands[0].center || in.hands[1].center) {
@@ -141,15 +365,26 @@ void Workspace::update(Input in, float dt, Launcher& launcher) {
     // its ray also hits a launcher tile. At rest prefer the last raised window.
     Input boardInput = in, mediaInput = in;
     boardInput.toolbar = false;
+#ifdef PTB_ORBIT
+    const bool mediaInteractive = mediaShown_ && !confirming_;
+#else
+    const bool mediaInteractive = mediaShown_;
+#endif
     for (int i = 0; i < 2; ++i) {
         auto& b = boardInput.hands[i];
         auto& m = mediaInput.hands[i];
         b.pause = false;
-        if (!b.aim || !mediaShown_ || board_.grabbed() || media_.grabbed()) continue;
-        const bool onBoard = board_.hit(*b.aim, false).has_value();
-        const bool onMedia = media_.hit(*m.aim, in.toolbar).has_value();
+        if (!b.aim || !mediaInteractive || board_.grabbed() || media_.grabbed()) continue;
+        const auto onBoard = board_.hit(*b.aim, false);
+        const auto onMedia = media_.hit(*m.aim, in.toolbar);
         if (onBoard && onMedia) {
-            if (mediaFront_) b = {};
+            bool front = mediaFront_;
+#ifdef PTB_ORBIT
+            // The stereo pass depth-tests the two surfaces. Match its visible target.
+            if (board_.orbit_ && onBoard->distance != onMedia->distance)
+                front = onMedia->distance < onBoard->distance;
+#endif
+            if (front) b = {};
             else m = {};
         }
     }
@@ -164,48 +399,52 @@ void Workspace::update(Input in, float dt, Launcher& launcher) {
         media_.cancelGrab();
         if (captured) return;
         const auto& hit = *board_.point_;
-        const auto command = launcher.select(pixel(hit.u + .5f, 1280), pixel(.5f - hit.v, 720));
-        if (command == Command::drag) return;
-        board_.cancelGrab();
-        switch (command) {
-        case Command::toggleMedia:
-            mediaShown_ = !mediaShown_;
-            if (!mediaShown_) media_.paused_ = false;
-            arrange(in.head.value_or(origin));
-            break;
-        case Command::recenter: arrange(in.head.value_or(origin)); break;
-        case Command::toggleFollow:
-            following_ = !following_;
-            reference_.reset();
-            break;
+        const auto action = launcher.select(pixel(hit.u + .5f, 1280), pixel(.5f - hit.v, 720));
+        if (action == Command::drag) {
 #ifdef PTB_ORBIT
-        case Command::togglePalm:
-            palm_.cancel();
-            palmEnabled_ = !palmEnabled_;
-            break;
+            if (mode_ != GrabMode::pinch) board_.cancelGrab();
 #endif
-        case Command::exit: exiting_ = true; break;
-        default: break;
+            return;
         }
+        board_.cancelGrab();
+        command(action, in);
         return;
     }
-    if (!mediaShown_) return;
+    if (!mediaInteractive) return;
     if (captured) {
         media_.cancelGrab();
         return;
     }
+#ifdef PTB_ORBIT
+    // Both surfaces share a preference, even if the last press was a
+    // launcher command on an earlier frame.
+    media_.preferred_ = board_.preferred_;
+#endif
     media_.update(mediaInput, dt);
+#ifdef PTB_ORBIT
+    board_.preferred_ = media_.preferred_;
+#endif
     if (media_.requestedHome_) {
         mediaShown_ = false;
         media_.paused_ = false;
         arrange(in.head.value_or(origin));
         return;
     }
+#ifdef PTB_ORBIT
+    if (mode_ != GrabMode::pinch && media_.grabbed()) {
+        media_.cancelGrab();
+        return;
+    }
+#endif
     if (media_.grabbed()) {
         mediaActive_ = mediaFront_ = true;
         board_.cancelGrab();
     } else {
-        mediaActive_ = media_.cursor() && (mediaFront_ || !board_.cursor());
+        mediaActive_ = media_.point_ && (mediaFront_ || !board_.point_);
+#ifdef PTB_ORBIT
+        if (board_.point_ && media_.point_ && board_.cursorHand_ != media_.cursorHand_)
+            mediaActive_ = media_.cursorHand_ == board_.preferred_;
+#endif
     }
 }
 

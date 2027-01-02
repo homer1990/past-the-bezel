@@ -41,6 +41,7 @@ public:
     Panel& operator=(const Panel&) = delete;
 
     enum class State { waiting, running, finished };
+    // On waiting, stop any active producers before calling poll again.
     // On finished, stop all producers and destroy the panel immediately.
     State poll();
     // Call once per running frame. An empty span keeps the last image.

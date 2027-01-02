@@ -11,7 +11,18 @@
 
 namespace ptb::detail {
 
-// One stereo projection layer contains all the launcher's solid geometry.
+// Optional per-frame geometry. Only media pixels persist across draws.
+// All poses and mask vertices share the same OpenXR LOCAL metre coordinates.
+struct OrbitLayers {
+    std::span<const OrbitVertex> hands;
+    const XrCompositionLayerQuad* media = nullptr;
+    std::span<const std::uint8_t> pixels;
+    std::span<const XrCompositionLayerQuad> hints;
+    std::span<const std::uint8_t> hintPixels;
+    bool mediaFront = false;
+};
+
+// One stereo projection layer shares a depth buffer across all surfaces.
 // Owns its swapchain, so destroy this object before the XR session and device.
 class OrbitRenderer {
 public:
@@ -26,7 +37,8 @@ public:
     // renderer until the next draw. A null result means no valid stereo view.
     const XrCompositionLayerProjection* draw(XrSpace local, XrTime time, XrPosef pose,
                                             float width, std::span<const OrbitVertex> vertices,
-                                            std::span<const std::uint8_t> atlas);
+                                            std::span<const std::uint8_t> atlas,
+                                            const OrbitLayers& layers = {});
 private:
     struct Impl;
     std::unique_ptr<Impl> impl;

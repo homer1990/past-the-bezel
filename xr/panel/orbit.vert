@@ -23,9 +23,9 @@ void main() {
     vec3 center = rotate(view.eyeInverse, view.offsetScale.xyz);
     vec3 eye = rotate(view.eyeInverse, local) + center;
     // Right-handed eyes look down -Z. Positive viewport Y points down in Vulkan.
-    // Fit the near plane just outside an 800 px sphere enclosing the
-    // launcher. This keeps D16 accurate even for thin bevels at a distance.
-    float nearPlane = max(0.04, -center.z - 800.0 * view.offsetScale.w);
+    // Every surface, including hands in LOCAL metres, needs the same
+    // projection for depths to remain comparable across draw calls.
+    const float nearPlane = 0.06;
     float w = -eye.z;
     vec2 clip = eye.xy * view.projection.xy + w * view.projection.zw;
     gl_Position = vec4(clip, w - nearPlane, w);

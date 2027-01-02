@@ -82,6 +82,7 @@ struct Atlas {
                       stroke({{6,6},{8,8},{8,10},{6,12},{0,12}}); break;
             case 'C': stroke({{8,1},{6,0},{2,0},{0,2},{0,10},{2,12},{6,12},{8,11}}); break;
             case 'D': stroke({{0,0},{5,0},{8,3},{8,9},{5,12},{0,12},{0,0}}); break;
+            case 'F': stroke({{0,12},{0,0},{8,0}}); stroke({{0,6},{7,6}}); break;
             case 'E': stroke({{8,0},{0,0},{0,12},{8,12}}); stroke({{0,6},{6,6}}); break;
             case 'G': stroke({{8,1},{6,0},{2,0},{0,2},{0,10},{2,12},{8,12},{8,6},{5,6}}); break;
             case 'H': stroke({{0,0},{0,12}}); stroke({{0,6},{8,6}}); stroke({{8,0},{8,12}}); break;
@@ -117,8 +118,14 @@ struct Atlas {
         text(x + 14, y, word, true);
     }
 
-    void strip(float y, bool paused, bool optical) {
+    void strip(float y, bool paused, bool optical, [[maybe_unused]] bool singleHand = false) {
         backdrop(y);
+#ifdef PTB_ORBIT
+        if (optical && singleHand) {
+            key(44, y, "FIST");
+            text(168, y, "MOVE AND TURN");
+        } else
+#endif
         if (optical) {
             key(44, y, "PINCH");
             text(182, y, "MOVE");
@@ -227,12 +234,12 @@ struct Atlas {
 };
 } // namespace
 
-std::vector<std::uint8_t> hintAtlas() {
+std::vector<std::uint8_t> hintAtlas(bool singleHand) {
     Atlas atlas{std::vector<std::uint8_t>(Panel::bytes)};
     atlas.strip(48, false, false);
     atlas.strip(144, true, false);
-    atlas.strip(304, false, true);
-    atlas.strip(400, true, true);
+    atlas.strip(304, false, true, singleHand);
+    atlas.strip(400, true, true, singleHand);
     atlas.grabGuide();
     atlas.frame();
     for (float y : {552.f, 632.f}) {

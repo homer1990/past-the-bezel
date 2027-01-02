@@ -13,14 +13,15 @@ android {
     defaultConfig {
         val variant = when {
             relay -> "Relay"
-            orbit -> "Orbit"
+            orbit -> "Reach"
             else -> "Room"
         }
         applicationId = "io.github.homer1990.pastthebezel.${variant.lowercase()}"
-        manifestPlaceholders["ptbLabel"] = "Past the Bezel · $variant"
+        val label = if (orbit && !relay) "Orbit Reach" else variant
+        manifestPlaceholders["ptbLabel"] = "Past the Bezel · $label"
         minSdk = 32
         targetSdk = 34
-        val revision = if (relay) 12 else if (orbit) 11 else 10
+        val revision = if (orbit) 13 else 10
         versionCode = revision
         versionName = "0.$revision"
         ndk { abiFilters += "arm64-v8a" }

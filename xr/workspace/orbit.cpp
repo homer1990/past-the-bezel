@@ -12,6 +12,8 @@ namespace ptb {
 namespace {
 using Vec = XrVector3f;
 using Mesh = std::vector<OrbitVertex>;
+// All app-kind nibbles are 0..10. The full-screen modal uses no app slots.
+constexpr std::uint32_t exitPrompt = 0xffffffffu;
 constexpr float labelY = -76, labelZ = 28;
 constexpr int labelWidth = 256, labelHeight = 42;
 
@@ -89,6 +91,10 @@ std::span<const OrbitVertex> OrbitScene::changes(int hovered) {
     hovered_ = hovered;
     vertices_.clear();
     const Frame flat{{},1,0};
+    if (layout_ == exitPrompt) {
+        decal(vertices_,flat,{},256,200,768,320);
+        return vertices_;
+    }
     decal(vertices_,flat,{0,266,0},0,0,1280,188);
     decal(vertices_,flat,{0,-256,0},0,512,1280,208);
     if (!layout_) decal(vertices_,flat,{0,10,0},80,308,1120,84);
@@ -117,6 +123,11 @@ std::optional<OrbitHit> OrbitScene::hit(Vec eye, Vec d) const {
     };
     const float t = -eye.z/d.z;
     const float x = 640 + eye.x + t*d.x, y = 360 - eye.y - t*d.y;
+    if (layout_ == exitPrompt) {
+        if (x>=256 && x<1024 && y>=200 && y<520)
+            test(t,static_cast<int>(x),static_cast<int>(y),-1);
+        return best;
+    }
     if (x>=8 && x<1272 && ((y>=4 && y<187) || (y>=527 && y<712)))
         test(t,static_cast<int>(x),static_cast<int>(y),-1);
     for (int i = 0; i < 8; ++i) {

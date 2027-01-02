@@ -4,6 +4,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 #include "palm.hpp"
+#include "alignment.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -11,124 +12,330 @@
 namespace ptb {
 namespace {
 using Sample = Hand::PalmSample;
+using Vec = XrVector3f;
+constexpr Vec forward{0, 0, -1};
 
-float distance(XrVector3f a, XrVector3f b) {
-    return std::hypot(a.x-b.x, a.y-b.y, a.z-b.z);
+Vec subtract(Vec a, Vec b) { return {a.x-b.x, a.y-b.y, a.z-b.z}; }
+float length(Vec v) { return std::hypot(v.x, v.y, v.z); }
+Vec unit(Vec v) {
+    const auto n = length(v);
+    return {v.x/n, v.y/n, v.z/n};
+}
+float dot(Vec a, Vec b) { return a.x*b.x + a.y*b.y + a.z*b.z; }
+Vec cross(Vec a, Vec b) {
+    return {a.y*b.z - a.z*b.y, a.z*b.x - a.x*b.z, a.x*b.y - a.y*b.x};
 }
 
-XrQuaternionf compose(XrQuaternionf a, XrQuaternionf b) {
-    const float x = a.w*b.x + a.x*b.w + a.y*b.z - a.z*b.y;
-    const float y = a.w*b.y + a.y*b.w + a.z*b.x - a.x*b.z;
-    const float z = a.w*b.z + a.z*b.w + a.x*b.y - a.y*b.x;
-    const float w = a.w*b.w - a.x*b.x - a.y*b.y - a.z*b.z;
+XrQuaternionf inverse(XrQuaternionf q) { return {-q.x, -q.y, -q.z, q.w}; }
+
+XrQuaternionf normalized(float x, float y, float z, float w) {
     const float norm = std::sqrt(x*x + y*y + z*z + w*w);
     return {x/norm, y/norm, z/norm, w/norm};
 }
-} // namespace
 
-std::optional<Sample> samplePalm(XrPosef palm, XrVector3f wrist,
-    const std::array<XrVector3f, 4>& knuckles, const std::array<XrVector3f, 4>& tips) {
-    // Normalize each finger independently so a small hand can still arm.
-    const float span = distance(knuckles[0], knuckles[3]);
-    if (span < .02f) return {};
-    bool spread = distance(tips[0], tips[3]) > 1.2f * span;
-    bool fist = true;
-    for (int i = 0; i < 4; ++i) {
-        const float base = distance(wrist, knuckles[i]);
-        if (base < .025f) return {};
-        const float reach = distance(wrist, tips[i]) / base;
-        spread &= reach > 1.4f;
-        fist &= reach < 1.05f;
-    }
-
-    // OpenXR PALM +Y points out of the back of the hand. Turn the aim
-    // ray (-Z) toward the palm surface (-Y), for either hand.
-    constexpr float s = .70710678f;
-    palm.orientation = compose(palm.orientation, {-s, 0, 0, s});
-    return Sample{palm, spread ? Sample::spread : fist ? Sample::fist : Sample::curling};
+XrQuaternionf compose(XrQuaternionf a, XrQuaternionf b) {
+    return normalized(a.w*b.x + a.x*b.w + a.y*b.z - a.z*b.y,
+                      a.w*b.y + a.y*b.w + a.z*b.x - a.x*b.z,
+                      a.w*b.z + a.z*b.w + a.x*b.y - a.y*b.x,
+                      a.w*b.w - a.x*b.x - a.y*b.y - a.z*b.z);
 }
 
-bool PalmGrab::update(const Input& in, float dt, Placement& board, Placement* media, bool mediaFront) {
-    constexpr float dwell = .18f;
+Vec rotate(XrQuaternionf q, Vec v) {
+    const Vec axis{q.x,q.y,q.z};
+    const auto a = cross(axis, v), b = cross(axis, a);
+    return {v.x + 2*(q.w*a.x+b.x), v.y + 2*(q.w*a.y+b.y), v.z + 2*(q.w*a.z+b.z)};
+}
+
+// Shortest rotation between two unit vectors.
+XrQuaternionf align(Vec from, Vec to) {
+    const float w = 1 + dot(from, to);
+    if (w < .000001f) {
+        const auto axis = unit(cross(from, std::abs(from.x) < .9f ? Vec{1,0,0} : Vec{0,1,0}));
+        return {axis.x, axis.y, axis.z, 0};
+    }
+    const auto axis = cross(from, to);
+    return normalized(axis.x, axis.y, axis.z, w);
+}
+} // namespace
+
+std::optional<Sample> samplePalm(Vec wrist, const std::array<Vec, 4>& knuckles,
+                                  const FingerTips& tips) {
+    // Orientation comes from the rigid part of the hand. Curling the index
+    // finger moves its aim ray, but never changes the frame used for a twist.
+    const auto a = subtract(knuckles[0], wrist), b = subtract(knuckles[3], wrist);
+    const Vec along{a.x+b.x, a.y+b.y, a.z+b.z};
+    if (length(along) < .05f) return {};
+    const auto swing = align(forward, unit(along));
+    const auto across = rotate(inverse(swing), subtract(b,a));
+    if (std::hypot(across.x, across.y) < .02f) return {};
+    const float half = .5f * std::atan2(across.y, across.x);
+    const auto frame = compose(swing, {0, 0, std::sin(half), std::cos(half)});
+    Sample sample{Sample::curling, {}, {frame, wrist}};
+
+    // Normalize separately for each finger. A pointing index and two bent
+    // fingers distinguish Reach from an open hand and normal pinch aiming.
+    int bent = 0, straight = 0, known = 0;
+    float index = 0;
+    for (int i = 0; i < 4; ++i) {
+        const float base = length(subtract(knuckles[i], wrist));
+        if (base < .025f) return {};
+        if (!tips[i]) continue;
+        const float reach = length(subtract(*tips[i], wrist)) / base;
+        if (i == 0) index = reach;
+        else {
+            ++known;
+            bent += reach < 1.33f;
+            straight += reach > 1.4f;
+        }
+    }
+    if (index > 1.36f && bent >= 2) {
+        const auto ray = subtract(*tips[0], knuckles[0]);
+        sample.aim = {align(forward, unit(ray)), *tips[0]};
+        sample.shape = Sample::point;
+    } else if (index > 1.36f || straight >= 2) {
+        sample.shape = Sample::open;
+    } else if (!tips[0] || known < 2) {
+        sample.shape = Sample::obscured;
+    } else if (index < 1.20f && bent >= 2) {
+        sample.shape = Sample::fist;
+    }
+    return sample;
+}
+
+std::optional<Sample> sampleLegacyPalm(XrPosef palm, Vec wrist,
+                                        const std::array<Vec, 4>& knuckles, const FingerTips& tips) {
+    // Aim with an open palm without requiring every finger to spread.
+    // Once closing, three curled fingers suffice even if a tip disappears.
+    if (length(subtract(knuckles[0], knuckles[3])) < .02f) return {};
+    int extended = 0, bent = 0, known = 0;
+    for (int i = 0; i < 4; ++i) {
+        const float base = length(subtract(knuckles[i], wrist));
+        if (base < .025f) return {};
+        if (!tips[i]) continue;
+        ++known;
+        const float reach = length(subtract(*tips[i], wrist)) / base;
+        extended += reach > 1.32f;
+        bent += reach < 1.2f;
+    }
+
+    // Aim out of the palm (-Y) and use the same pose for motion.
+    constexpr float s = .70710678f;
+    palm.orientation = compose(palm.orientation, {-s, 0, 0, s});
+    return Sample{extended >= 3 ? Sample::spread : bent >= 3 ? Sample::fist :
+                  known < 3 ? Sample::obscured : Sample::curling, palm, palm};
+}
+
+bool PalmGrab::update(const Input& in, float dt, Placement& board, Placement* media,
+                      bool mediaFront, bool legacy) {
     dt = std::clamp(dt, 0.f, .05f);
+    const auto ready = legacy ? Sample::spread : Sample::point;
+    auto sampleFor = [legacy](const Hand& hand) -> const std::optional<Sample>& {
+        return legacy ? hand.legacyPalm : hand.palmSample;
+    };
+    auto contact = [&](Placement& target, const XrPosef& aim) {
+        auto hit = target.hit(aim, &target == media && in.toolbar && !legacy);
+        // Keep the open space between launcher objects available to grab.
+        if (!hit) hit = target.flatHit(aim, false);
+        return hit;
+    };
+    auto preview = [&](int i) {
+        const auto& hand = in.hands[i];
+        const auto& sample = sampleFor(hand);
+        if (!sample || sample->shape != ready || hand.center || hand.grip.value_or(0) > .35f)
+            return false;
+        const auto onBoard = contact(board, sample->aim);
+        const auto onMedia = media ? contact(*media, sample->aim) : std::nullopt;
+        if (!onBoard && !onMedia) return false;
+        media_ = onMedia && (!onBoard || onMedia->distance < onBoard->distance ||
+                            (onMedia->distance == onBoard->distance && mediaFront));
+        owner_ = i;
+        legacy_ = legacy;
+        dwell_ = transition_ = 0;
+        return true;
+    };
+    const int preferred = board.preferred_;
     if (owner_ < 0) {
         if (!in.head || board.grabbed() || (media && media->grabbed())) return false;
-        for (int i : {1, 0}) {
-            const auto& hand = in.hands[i];
-            const auto& sample = hand.palmSample;
-            if (!sample || sample->shape != Sample::spread || hand.center || hand.grip.value_or(0) > .35f)
-                continue;
-            const bool onBoard = board.flatHit(sample->aim, false).has_value();
-            const bool onMedia = media && media->flatHit(sample->aim, false);
-            if (!onBoard && !onMedia) continue;
-            media_ = onMedia && (!onBoard || mediaFront);
-            owner_ = i;
-            break;
-        }
-        if (owner_ < 0) return false;
+        if (!preview(preferred) && !preview(1-preferred)) return false;
+    } else if (!holding_ && owner_ != preferred && legacy_ == legacy) {
+        // A temporary hover on the other hand must not steal the cursor.
+        // Never switch hands during closure or transfer accumulated dwell.
+        const auto& current = sampleFor(in.hands[owner_]);
+        if (current && current->shape == ready) preview(preferred);
     }
 
     // Closing a hand can look like several simultaneous pinches. Require
     // fresh neutral samples on both panels before accepting clicks again.
     board.cancelGrab();
     if (media) media->cancelGrab();
-    const auto& sample = in.hands[owner_].palmSample;
-    if (!sample || !in.head || (media_ && !media)) {
+    const auto& sample = sampleFor(in.hands[owner_]);
+    if (!sample || !in.head || (media_ && !media) || legacy_ != legacy) {
         cancel();
         return true;
     }
     auto& target = media_ ? *media : board;
-    const auto& hand = sample->aim;
-    const float z = media_ ? .002f : .12f * target.width();
+    const auto& hand = sample->grip;
     if (!holding_) {
-        const auto hit = target.flatHit(hand, false);
-        if (!hit) {
-            cancel();
-            return true;
-        }
-        if (sample->shape == Sample::spread) {
+        if (sample->shape == ready) {
+            const auto hit = contact(target, sample->aim);
+            if (!hit) {
+                // The ray can leave the panel before the index is bent
+                // enough to register a curl. Give a quick close a chance.
+                transition_ += dt;
+                pointer_.reset();
+                if (!armed() || transition_ > .25f) cancel();
+                return true;
+            }
             transition_ = 0;
-            dwell_ += dt;
-            if (dwell_ >= dwell)
-                pointer_ = target.offset(hit->u * target.width(), hit->v * target.height(), z);
+            if (hit->target == Placement::Target::panel) dwell_ += dt;
+            else dwell_ = 0; // A toolbar accepts pokes but cannot start a grab.
+            // Recompute from this frame's absolute ray. A fixed lift along
+            // the panel normal shifts an oblique pointer off its aim line.
+            const auto o = sample->aim.position;
+            const auto d = rotate(sample->aim.orientation, forward);
+            const float distance = std::max(0.f, hit->distance - .003f);
+            pointer_ = XrPosef{target.pose().orientation,
+                {o.x + distance*d.x, o.y + distance*d.y, o.z + distance*d.z}};
             return true;
         }
+        // Latch the last pointed target. A finger curling into a fist
+        // inevitably points away from it, sometimes through another panel.
         transition_ += dt;
-        if (dwell_ < dwell || transition_ > .55f) {
+        if (!armed() || sample->shape == Sample::open || transition_ > .8f) {
             cancel();
             return true;
         }
         if (sample->shape != Sample::fist) return true;
         handStart_ = hand;
         panelStart_ = target.pose();
+        if (!legacy)
+            align_ = align(rotate(hand.orientation, forward), rotate(panelStart_.orientation, forward));
+        transition_ = 0;
         holding_ = true;
+        board.preferred_ = owner_;
+        if (media) media->preferred_ = owner_;
     }
 
-    if (sample->shape != Sample::fist) {
-        // Freeze during release. Tolerate a momentary partial curl.
+    if (sample->shape == Sample::obscured) {
+        // Brief fingertip occlusion is common mid-twist. Keep using the
+        // tracked wrist and knuckles, but never start a grab on this alone.
         transition_ += dt;
-        if (sample->shape == Sample::spread || transition_ > .065f) cancel();
+        if (transition_ > .30f) {
+            cancel();
+            return true;
+        }
+    } else if (sample->shape != Sample::fist) {
+        transition_ += dt;
+        if (sample->shape != Sample::curling || transition_ > .18f) cancel();
+        return true;
+    } else {
+        transition_ = 0;
+    }
+
+    // Translate independently of rotation. Only Reach maps the initial
+    // wrist axis onto the panel normal. Palm applies the raw pose delta.
+    const auto p = panelStart_.position, h = hand.position, start = handStart_.position;
+    const Vec next{p.x + (h.x-start.x), p.y + (h.y-start.y), p.z + (h.z-start.z)};
+    const auto eye = in.head->position;
+    const float depth = length(subtract(eye, next));
+    const auto delta = compose(hand.orientation, inverse(handStart_.orientation));
+    const auto aligned = legacy ? delta : compose(compose(align_, delta), inverse(align_));
+    const auto r = compose(aligned, panelStart_.orientation);
+    // Keep the front face accessible and respect the normal depth limits.
+    // A depth limit never freezes wrist rotation, and an extreme tilt
+    // never freezes translation. Keep just enough front face to grab again.
+    if (depth >= .35f && depth <= 5) target.position_ = next;
+    const auto toPanel = subtract(target.position_, eye);
+    if (dot(toPanel, rotate(r, forward)) > .05f*length(toPanel)) target.orientation_ = r;
+    // A closed hand has no pointing ray. The coral marker indicates
+    // the centre of rotation until a fresh aim is measured.
+    pointer_ = target.offset(0, 0, .003f);
+    return true;
+}
+
+void AimAlignment::cancel() {
+    hand_ = -1;
+    display_ = AimDisplay::idle;
+    elapsed_ = stable_ = 0;
+    sum_ = {};
+}
+
+void AimAlignment::start(int hand, Source source) {
+    cancel();
+    hand_ = hand;
+    source_ = source;
+    display_ = source == cursor ? (hand ? AimDisplay::rightCursor : AimDisplay::leftCursor)
+                                : (hand ? AimDisplay::rightGesture : AimDisplay::leftGesture);
+}
+
+bool AimAlignment::update(Input& in, float dt, Vec target) {
+    // All angles are measured relative to the wearer's current view.
+    // Replacing a correction from fresh, unmodified samples avoids feedback.
+    auto angles = [](Vec v) {
+        return Offset{std::atan2(v.x, -v.z), std::atan2(v.y, std::hypot(v.x, v.z))};
+    };
+    auto ray = [](Hand& h, Source source) -> XrPosef* {
+        if (source == cursor) return h.optical && h.aim ? &*h.aim : nullptr;
+        auto& sample = source == finger ? h.palmSample : h.legacyPalm;
+        return sample && sample->shape == (source == finger ? Sample::point : Sample::spread)
+            ? &sample->aim : nullptr;
+    };
+    const auto view = in.head ? in.head->orientation : XrQuaternionf{0,0,0,1};
+    const auto local = inverse(view);
+    if (hand_ < 0) {
+        if (display_ != AimDisplay::idle && (elapsed_ += dt) > 2.f) cancel();
+        if (!in.head) return false;
+        for (int i=0; i<2; ++i) {
+            for (auto source : {cursor, finger, palm}) {
+                const auto offset = offsets_[i][source];
+                if (!offset.yaw && !offset.pitch) continue;
+                auto* pose = ray(in.hands[i], source);
+                if (!pose) continue;
+                const auto d = rotate(pose->orientation, forward);
+                const auto a = angles(rotate(local, d));
+                const float y = a.yaw + offset.yaw;
+                const float p = std::clamp(a.pitch + offset.pitch, -1.57f, 1.57f);
+                const Vec corrected{std::sin(y)*std::cos(p), std::sin(p), -std::cos(y)*std::cos(p)};
+                pose->orientation = compose(align(unit(d), rotate(view, corrected)), pose->orientation);
+            }
+        }
+        return false;
+    }
+
+    elapsed_ += dt;
+    if (elapsed_ > 8) {
+        cancel();
+        display_ = AimDisplay::expired;
         return true;
     }
-    transition_ = 0;
-    // Translate the centre independently of rotation. The panel never
-    // orbits a distant wrist, and replaying the same sample adds no drift.
-    const auto p = panelStart_.position, h = hand.position, start = handStart_.position;
-    const XrVector3f next{p.x + (h.x-start.x), p.y + (h.y-start.y), p.z + (h.z-start.z)};
-    const auto eye = in.head->position;
-    const float depth = distance(eye, next);
-    const auto q = handStart_.orientation;
-    const auto delta = compose(hand.orientation, {-q.x, -q.y, -q.z, q.w});
-    const auto r = compose(delta, panelStart_.orientation);
-    // Keep the front face accessible and respect the normal depth limits.
-    const float facing = (eye.x-next.x)*2*(r.x*r.z + r.w*r.y) +
-                         (eye.y-next.y)*2*(r.y*r.z - r.w*r.x) +
-                         (eye.z-next.z)*(1 - 2*(r.x*r.x + r.y*r.y));
-    if (depth >= .55f && depth <= 5 && facing > .25f*depth) {
-        target.position_ = next;
-        target.orientation_ = r;
+    const auto& hand = in.hands[hand_];
+    const auto* pose = ray(in.hands[hand_], source_);
+    if (!in.head || elapsed_ < .55f || !pose || hand.grip.value_or(0) > .35f) {
+        stable_ = 0;
+        return true;
     }
-    pointer_ = target.offset(0, 0, z);
+    const auto goal = rotate(local, subtract(target, pose->position));
+    const auto want = angles(goal), actual = angles(rotate(local, rotate(pose->orientation, forward)));
+    const Offset error{want.yaw - actual.yaw, want.pitch - actual.pitch};
+    // Reject a sideways ray, a new target or a moving hand. Require a
+    // continuous second of aim. A timeout preserves the last good setting.
+    if (goal.z > -.10f || std::hypot(error.yaw, error.pitch) > .21f) {
+        stable_ = 0;
+        return true;
+    }
+    if (!stable_ || std::hypot(error.yaw-anchor_.yaw, error.pitch-anchor_.pitch) > .035f) {
+        stable_ = 0;
+        sum_ = {};
+        anchor_ = error;
+    }
+    stable_ += dt;
+    sum_.yaw += error.yaw * dt;
+    sum_.pitch += error.pitch * dt;
+    if (stable_ >= 1.f) {
+        offsets_[hand_][source_] = {sum_.yaw/stable_, sum_.pitch/stable_};
+        cancel();
+        display_ = AimDisplay::aligned;
+    }
     return true;
 }
 

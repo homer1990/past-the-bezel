@@ -272,6 +272,7 @@ void Placement::update(const Input& input, float seconds) {
         }
     }
 
+    int activeHand = preferred_;
     if (!grabbed()) {
         handle_.reset();
         if (wasGrabbed) pressed = -1; // A simultaneous release cannot hand the panel over.
@@ -280,11 +281,20 @@ void Placement::update(const Input& input, float seconds) {
         } else {
             const int other = 1 - preferred_;
             const auto stick = hands[other].stick;
-            if ((!hits[preferred_] && (hits[other] || !hands[preferred_].aim)) ||
-                (hits[other] && (axis(stick.x) || axis(stick.y)))) preferred_ = other;
+            if (hits[other] && (axis(stick.x) || axis(stick.y))) preferred_ = other;
+#ifndef PTB_ORBIT
+            else if (!hits[preferred_] && (hits[other] || !hands[preferred_].aim)) preferred_ = other;
+#endif
         }
-        if (hands[preferred_].aim) optical_ = hands[preferred_].optical;
-        point_ = hits[preferred_];
+        activeHand = preferred_;
+#ifdef PTB_ORBIT
+        // A missed ray may expose the other hand for a frame. Only
+        // explicit input changes which hand wins when both return.
+        if (!hits[preferred_] && hits[1 - preferred_]) activeHand = 1 - preferred_;
+        cursorHand_ = activeHand;
+#endif
+        if (hands[activeHand].aim) optical_ = hands[activeHand].optical;
+        point_ = hits[activeHand];
         if (!point_) return;
         if (point_->target != Target::panel) {
             if (pressed < 0) return;
@@ -301,7 +311,7 @@ void Placement::update(const Input& input, float seconds) {
             if (!hand.optical) gripOffset_ = compose(inverse(hand.aim->orientation), orientation_);
         }
     }
-    const auto& active = hands[preferred_];
+    const auto& active = hands[activeHand];
     adjust(active.stick, std::clamp(seconds, 0.f, 0.05f), input.head);
     if (!grabbed()) {
         point_ = hit(*active.aim, input.toolbar);
