@@ -5,7 +5,7 @@
 
 #ifdef XR_USE_PLATFORM_ANDROID
 #include "controls.hpp"
-#include "vulkan.hpp"
+#include "panel/vulkan.hpp"
 
 #include <cstdio>
 #include <cstring>

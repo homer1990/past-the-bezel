@@ -5,7 +5,7 @@
 
 #pragma once
 
-#include "placement.hpp"
+#include "panel/placement.hpp"
 
 namespace ptb::detail {
 
