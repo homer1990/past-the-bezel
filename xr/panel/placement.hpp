@@ -24,7 +24,7 @@ struct Hand {
     std::optional<XrVector3f> wrist, indexTip;
     // Independent of the pinch ray, which may disappear when making a fist.
     struct PalmSample {
-        enum Shape { point, spread, open, curling, fist, obscured } shape;
+        enum Shape { point, spread, open, curling, fist, obscured, pair } shape;
         XrPosef aim;  // -Z follows the extended index or the palm normal
         XrPosef grip; // Reach uses the wrist/knuckle frame, Palm uses its aim
         std::optional<XrVector3f> indexKnuckle{}; // Raw, independent of cursor filtering.

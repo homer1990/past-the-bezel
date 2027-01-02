@@ -431,7 +431,10 @@ public final class RoomActivity extends NativeActivity {
         stroke(MINT, 5);
         canvas.drawRoundRect(44, 44, 90, 81, 8, 8, paint);
         box(61, 29, 49, 39, 8, MINT);
-        text(relay() ? "Relay" : orbit ? "Orbit" : "Room", 185, 55, 42, PAPER, 135);
+        if (orbit && !relay()) {
+            text("Orbit", 185, 39, 36, PAPER, 135);
+            text(BuildConfig.VERSION_NAME, 185, 76, 25, MINT, 135);
+        } else text(relay() ? "Relay" : "Room", 185, 55, 42, PAPER, 135);
         box(272, 22, 176, 66, 22, follow ? MINT : SLATE);
         text(follow ? "Follow on" : "Follow off", 360, 55, 23, follow ? NAVY : PAPER, 154);
         targets.add(new Target(272, 22, 176, 66, 22, () -> 5));
@@ -548,7 +551,8 @@ public final class RoomActivity extends NativeActivity {
                 : hostPanels ? "Room can request up to two hosted panels." : "Meta controls Quest windows. Room can’t save their positions.";
         if (relay()) hint = movieVisible ? "Hide the window to end sharing." : "Open the receiver before sharing a window.";
         if (mode == 2) hint = "Spread your fingers, face the panel, then close and twist.";
-        if (mode == 1) hint = "Point, extend your finger and dip your wrist. Fist to move.";
+        if (mode == 1) hint = relay() ? "Point, extend your finger and dip your wrist. Fist to move."
+                : "Point and tap · Fist to move or twist · Two-finger swipe to rotate";
         if (aim > 0) {
             hint = switch (aim) {
                 case 5 -> "Aim aligned. Recenter clears all adjustments.";

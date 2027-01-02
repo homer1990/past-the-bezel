@@ -36,11 +36,68 @@ class Poke {
 
 public:
     void cancel() { *this = {}; }
+    bool preparing() const { return curl_.has_value(); }
+
+    // A straight point can be followed by a short curl and release. While
+    // the finger bends its ray can sweep across an entire row. Keep the
+    // settled target visible, then re-pick it before allowing a click.
+    bool holdCurl(int hand, XrPosef aim, Vec wrist, Vec knuckle, float dt) {
+        if (!armed_ || !start_ || hand != hand_) return false;
+        const auto pose = angles(wrist,knuckle,aim.position);
+        if (!pose || !(dt > 0 && dt <= .05f)) {
+            cancel();
+            return false;
+        }
+        const auto ray = direction(aim.orientation);
+        const auto shift = delta(wrist,wrist_);
+        const float flex = pose->bend - start_->bend;
+        if (!curl_ && flex < 3*rad) return false;
+        // Bound time and sideways travel even when a vertical excursion
+        // temporarily points at another icon. A fist leaves the point pose.
+        const float sideways = axis_.x*ray.z - axis_.z*ray.x;
+        if (std::abs(sideways) > .16f || dot(ray,axis_) < .50f ||
+            length(shift) > .10f || std::hypot(shift.x,shift.z) > .075f) {
+            cancel();
+            return false;
+        }
+        if (!curl_) curl_.emplace();
+        auto& c = *curl_;
+        if (flex >= 6*rad) ++c.bent;
+        if (flex < 1.5f*rad && c.bent < 2) {
+            curl_.reset();
+            return false;
+        }
+        c.time += dt;
+        if (c.time > .70f) {
+            cancel();
+            return false;
+        }
+        if (flex > c.peak) {
+            c.peak = flex;
+            c.pitch = pose->pitch;
+            c.height = wrist.y;
+            c.returnTime = 0;
+        }
+        if (c.peak-flex > 2*rad) c.returnTime += dt;
+        // A distinct flex-and-return also works with a stationary wrist.
+        // Smaller movements need corroboration from the hand dipping.
+        const bool dip = c.pitch-pose->pitch >= 3*rad || c.height-wrist.y >= .004f;
+        if (c.bent >= 2 && c.peak >= (dip ? 9 : 16)*rad && flex <= .35f*c.peak &&
+            c.time >= .065f && c.returnTime >= .025f && dot(ray,axis_) > .9986f) {
+            c.returned = true;
+            return false;
+        }
+        if (flex < 1.5f*rad && c.peak < 9*rad) {
+            curl_.reset();
+            return false;
+        }
+        return true;
+    }
 
     // Let a dip finish over a narrow gutter. A different actual target,
     // a new hand or a tracking gap still cancels the stroke in Workspace.
     bool retain(int hand, XrPosef aim, Vec wrist, std::optional<Vec> knuckle = {}) const {
-        if (!armed_ || pressed_ || hand != hand_ || elapsed_ > .22f) return false;
+        if (curl_ || !armed_ || pressed_ || hand != hand_ || elapsed_ > .22f) return false;
         const Vec movement = delta(wrist,wrist_);
         if (knuckle || start_) {
             if (!knuckle || !start_) return false;
@@ -90,6 +147,20 @@ public:
             anchor();
             return false;
         }
+        // Workspace invalidates us before this call on a different target,
+        // hand, layout or tracking gap. Require a real snap on the return.
+        if (curl_) {
+            const bool clicked = snapped && curl_->returned;
+            if (clicked) {
+                // Keep the original axis through fast repeats. Re-anchoring
+                // on the trailing edge can walk the target into the next row.
+                curl_.reset();
+                pressed_ = true;
+                elapsed_ = 0;
+                steps_ = 0;
+            } else cancel();
+            return clicked;
+        }
 
         const Vec finger = delta(tip,tip_), arm = delta(wrist,wrist_);
         const float extension = reach - reach_, down = -arm.y;
@@ -130,7 +201,7 @@ public:
             return false;
         }
         // Follow recovery back to the relaxed pose. Never integrate offsets.
-        if (pose ? (opening < -2*rad || (dip < -3*rad && down < .002f))
+        if (pose ? (opening < -(snapped ? 3 : 2)*rad || (dip < -3*rad && down < .002f))
                  : (extension <= -.002f || down < -.003f)) {
             anchor(); // Follow the return stroke to its relaxed pose.
             return false;
@@ -161,6 +232,12 @@ public:
     }
 
 private:
+    struct Curl {
+        float time = 0, returnTime = 0, peak = 0, pitch = 0, height = 0;
+        int bent = 0;
+        bool returned = false;
+    };
+    std::optional<Curl> curl_;
     int hand_ = -1;
     Vec tip_{}, wrist_{}, contact_{}, axis_{};
     std::optional<Angles> start_;

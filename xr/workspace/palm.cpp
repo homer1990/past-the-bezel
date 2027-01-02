@@ -169,6 +169,39 @@ void PointingFilter::update(Input& input, float dt) {
     }
 }
 
+bool PalmGrab::sameLayout(const Placement& board) const {
+    return layout_ == (board.orbit_ ? board.orbit_->layout() : 0u);
+}
+
+void PalmGrab::startSwipe(Placement& target, Vec tip, const XrPosef& head) {
+    paired_ = holding_ = true;
+    swipeStart_ = swipeTip_ = tip;
+    swipeView_ = head.orientation;
+    panelStart_ = target.pose();
+    target.room_.initial = false;
+    target.cancelGrab();
+    pointer_ = target.offset(0,0,.003f);
+}
+
+void PalmGrab::swipe(Placement& target, Vec tip, Vec eye, float dt) {
+    // Measure both fingertips' midpoint in the view axes at capture. A
+    // head turn cannot steer the panel. Ignore depth and tiny movements.
+    const auto step = subtract(tip,swipeTip_);
+    const float weight = 1.f-std::exp(-dt/.023f);
+    swipeTip_ = {swipeTip_.x+step.x*weight, swipeTip_.y+step.y*weight, swipeTip_.z+step.z*weight};
+    const auto d = rotate(inverse(swipeView_),subtract(swipeTip_,swipeStart_));
+    const float travel = std::hypot(d.x,d.y);
+    const float angle = std::clamp((travel-.008f)*8.f,0.f,1.22f);
+    // Turn the visible face toward the swipe. Always recompute from the
+    // original pose, so moving back to the starting point undoes the turn.
+    const float scale = travel > 0 ? std::sin(angle/2)/travel : 0;
+    const auto axis = rotate(swipeView_,{-d.y*scale,d.x*scale,0});
+    const auto q = compose({axis.x,axis.y,axis.z,std::cos(angle/2)},panelStart_.orientation);
+    const auto toward = subtract(panelStart_.position,eye);
+    if (dot(toward,rotate(q,forward)) > .10f*length(toward)) target.orientation_ = q;
+    pointer_ = target.offset(0,0,.003f);
+}
+
 bool PalmGrab::update(const Input& in, float dt, Placement& board, Placement* media,
                       bool mediaFront, bool legacy, bool retainTap) {
     dt = std::clamp(dt, 0.f, .05f);
@@ -193,13 +226,22 @@ bool PalmGrab::update(const Input& in, float dt, Placement& board, Placement* me
         const auto& h = in.hands[owner_];
         const auto& s = sampleFor(h);
         if (!in.head || (media_ && !media) || legacy_ != legacy) return release();
-        if (!holding_ && !media_ && layout != layout_) return release();
-        if (h.trackingGap && (!s || (!holding_ && s->shape == Sample::obscured))) {
+        if ((!holding_ || paired_) && !media_ && layout != layout_) return release();
+        if (h.trackingGap && (!s || ((!holding_ || paired_) && s->shape == Sample::obscured))) {
             gap_ += dt;
             if (gap_ > .08f) return release();
             return true;
         }
         if (!s) return release();
+        if (paired_ && s->shape != Sample::pair) return release();
+        if (swiping()) {
+            auto& target = media_ ? *media : board;
+            if (target.room_.outlined) return release();
+            if (gap_ > 0) startSwipe(target,s->aim.position,*in.head);
+            else swipe(target,s->aim.position,in.head->position,dt);
+            gap_ = 0;
+            return true;
+        }
         if (gap_ > 0) {
             // Resume motion at the frozen pose. Avoid applying travel
             // from the missing frames or grabbing with an unseen fist.
@@ -214,10 +256,21 @@ bool PalmGrab::update(const Input& in, float dt, Placement& board, Placement* me
     auto preview = [&](int id) {
         const auto& h = in.hands[id];
         const auto& s = sampleFor(h);
-        if (!s || s->shape != ready || h.center || h.grip.value_or(0) > .35f) return false;
+        if (!s || h.center || h.grip.value_or(0) > .35f) return false;
+        const bool pair = !legacy && s->shape == Sample::pair;
+        if (!pair && s->shape != ready) return false;
+        auto aim = s->aim;
+        if (pair) {
+            // Upright fingers can cover the window visually even when
+            // the knuckle-to-tip direction points at the ceiling.
+            const auto sight = subtract(aim.position,in.head->position);
+            if (!(length(sight) > .10f)) return false;
+            if (dot(rotate(aim.orientation,forward),unit(sight)) < .65f)
+                aim = {align(forward,unit(sight)),in.head->position};
+        }
         const int last = owner_ == id && layout == layout_ ? slot_ : -1;
-        const auto onMedia = media ? media->hit(s->aim, in.toolbar && !legacy, -1, !legacy) : std::nullopt;
-        const auto onBoard = board.hit(s->aim, false, onMedia ? -1 : last, !legacy);
+        const auto onMedia = media ? media->hit(aim, in.toolbar && !legacy && !pair, -1, !legacy && !pair) : std::nullopt;
+        const auto onBoard = board.hit(aim, false, onMedia ? -1 : last, !legacy && !pair);
         // A visible surface wins over empty space between the models.
         const bool movie = onMedia && (!onBoard || onBoard->assisted || onMedia->distance < onBoard->distance ||
                                       (onMedia->distance == onBoard->distance && mediaFront));
@@ -227,10 +280,17 @@ bool PalmGrab::update(const Input& in, float dt, Placement& board, Placement* me
             const auto& prior = (media_ ? *media : board).point_;
             if (prior && prior->snapPoint) return true;
         }
-        const auto contact = hit || board.room_.outlined ? hit : board.flatHit(s->aim, false);
+        const auto contact = hit || board.room_.outlined ? hit : board.flatHit(aim, false);
         if (!contact) return false;
+        auto& target = movie ? *media : board;
+        if (pair && target.room_.outlined) return false;
         clear();
-        if (owner_ != id || media_ != movie || layout_ != layout) dwell_ = 0;
+        if (owner_ != id || media_ != movie || layout_ != layout || paired_ != pair ||
+            (pair && length(subtract(s->aim.position,swipeStart_)) > .016f)) {
+            dwell_ = 0;
+            if (pair) swipeStart_ = s->aim.position;
+        }
+        paired_ = pair;
         owner_ = id;
         media_ = movie;
         legacy_ = legacy;
@@ -241,17 +301,21 @@ bool PalmGrab::update(const Input& in, float dt, Placement& board, Placement* me
         else dwell_ = 0;
         // This is the only pick for this frame. Hover, cursor and poke
         // share its exact 3D contact and window-relative reference.
-        auto& target = movie ? *media : board;
-        target.point_ = hit;
+        target.point_ = pair ? std::nullopt : hit;
         target.optical_ = true;
-        const auto o = s->aim.position;
-        const auto d = rotate(s->aim.orientation, forward);
+        const auto o = aim.position;
+        const auto d = rotate(aim.orientation, forward);
         const float t = std::max(0.f, contact->distance-.003f);
         rawContact_ = {o.x+t*d.x, o.y+t*d.y, o.z+t*d.z};
         pointer_ = XrPosef{target.pose().orientation, rawContact_};
         if (contact->snapPoint) {
             const auto p = *contact->snapPoint;
             pointer_ = target.offset(p.x, p.y, p.z+.003f);
+        }
+        if (pair && armed()) {
+            startSwipe(target,s->aim.position,*in.head);
+            board.preferred_ = id;
+            if (media) media->preferred_ = id;
         }
         return true;
     };
@@ -261,6 +325,19 @@ bool PalmGrab::update(const Input& in, float dt, Placement& board, Placement* me
         return preview(preferred) || preview(1-preferred);
     }
     const auto& sample = sampleFor(in.hands[owner_]);
+    if (!holding_ && !legacy && sample->shape == Sample::pair) {
+        // Raising the middle finger changes the ray. Preserve a window
+        // already indicated by a settled single point through that change.
+        auto& target = media_ ? *media : board;
+        if (!paired_ && armed() && pointer_ && !target.room_.outlined) {
+            startSwipe(target,sample->aim.position,*in.head);
+            board.preferred_ = owner_;
+            if (media) media->preferred_ = owner_;
+            return true;
+        }
+        if (preview(owner_)) return true;
+        return release();
+    }
     if (!holding_ && sample->shape == ready) {
         // Re-evaluate the closest surface until closure begins. Hand
         // preference only changes on an actual action.

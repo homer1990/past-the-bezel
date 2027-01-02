@@ -30,7 +30,7 @@ Vec finger(float pitch, float curl) {
          + segment(.017f,pitch-curl);
 }
 
-enum class Motion { poke, dip, push, fist, extend, turn, gap };
+enum class Motion { poke, dip, push, fist, extend, turn, gap, prepare, fingerOnly, divert };
 
 struct Trial : Launcher {
     OrbitScene scene;
@@ -69,6 +69,15 @@ struct Trial : Launcher {
         case Motion::fist: curl = relaxed+(200*radians-relaxed)*t; break;
         case Motion::extend: pitch = initialPitch; break;
         case Motion::turn: yaw = 35*radians*t; break;
+        case Motion::prepare:
+        case Motion::fingerOnly:
+        case Motion::divert:
+            // From a straight point the hand lifts, but the curling index
+            // sweeps the ray ~17 degrees down, well past the icon below.
+            pitch = motion==Motion::fingerOnly ? 0 : 10*radians*t;
+            curl = 40*radians*t;
+            if (motion==Motion::divert) yaw = 35*radians*(1-t);
+            break;
         case Motion::gap:
         case Motion::poke: break;
         }
@@ -118,11 +127,72 @@ void run(int hz, float degrees) {
     rejectClick(Motion::turn, "Sweeping across targets clicked");
     rejectClick(Motion::gap, "Stroke continued through lost index tracking");
 }
+
+void preparedPokes(int hz) {
+    for (float amplitude : {.35f,.60f,1.f}) for (float rest : {0.f,.04f,.2f}) {
+        Trial trial(hz,0);
+        for (int i=0; i<3; ++i) {
+            trial.stroke(Motion::prepare,0,amplitude);
+            trial.stroke(Motion::prepare,amplitude,amplitude,.08f);
+            if (trial.clicks!=i) throw std::runtime_error("Preparation clicked before extension");
+            if (trial.workspace.hovered()!=1) throw std::runtime_error("Curl lost its target");
+            trial.stroke(Motion::prepare,amplitude,0);
+            trial.stroke(Motion::prepare,0,0,rest);
+            if (trial.clicks!=i+1) throw std::runtime_error("Curl and return missed or duplicated a poke");
+        }
+    }
+
+    Trial still(hz,0);
+    still.stroke(Motion::fingerOnly);
+    still.stroke(Motion::fingerOnly,1,0);
+    still.stroke(Motion::fingerOnly,0,0,.1f);
+    if (still.clicks!=1) throw std::runtime_error("Missed finger-only flex and return");
+
+    Trial spike(hz,0);
+    spike.frame(Motion::prepare,1);
+    spike.stroke(Motion::prepare,0,0,.2f);
+    if (spike.clicks) throw std::runtime_error("A single bad sample caused a tap");
+
+    Trial lost(hz,0);
+    lost.stroke(Motion::prepare);
+    lost.frame(Motion::gap,.3f);
+    lost.stroke(Motion::prepare,1,0);
+    lost.stroke(Motion::prepare,0,0,.2f);
+    if (lost.clicks) throw std::runtime_error("A tracking gap completed a pending tap");
+
+    Trial timeout(hz,0);
+    timeout.stroke(Motion::prepare);
+    timeout.stroke(Motion::prepare,1,1,.95f);
+    timeout.stroke(Motion::prepare,1,0);
+    if (timeout.clicks || timeout.workspace.preparingTap())
+        throw std::runtime_error("An expired preparation clicked");
+
+    Trial change(hz,0);
+    change.stroke(Motion::prepare);
+    change.scene.page(0x87654311);
+    change.stroke(Motion::prepare,1,0);
+    if (change.clicks) throw std::runtime_error("Page change inherited a pending tap");
+
+    Trial closed(hz,0);
+    closed.stroke(Motion::prepare);
+    closed.stroke(Motion::fist,.2f,1);
+    closed.stroke(Motion::fist,1,0);
+    if (closed.clicks) throw std::runtime_error("Fist triggered a tap");
+
+    Trial diverted(hz,0);
+    diverted.stroke(Motion::prepare);
+    diverted.stroke(Motion::divert,1,0);
+    diverted.stroke(Motion::divert,0,0,.2f);
+    if (diverted.clicks) throw std::runtime_error("Turning away during extension clicked");
+}
 } // namespace
 
 int main() {
-    for (int hz : {60,72,90,120}) for (float degrees : {20.f,30.f}) {
-        try { run(hz,degrees); }
+    for (int hz : {60,72,90,120}) for (float degrees : {0.f,20.f,30.f}) {
+        try {
+            if (degrees==0) preparedPokes(hz);
+            else run(hz,degrees);
+        }
         catch (const std::exception& e) {
             std::cerr << hz << " Hz, " << degrees << " degrees: " << e.what() << '\n';
             return 1;

@@ -400,7 +400,15 @@ void Workspace::update(Input in, float dt, Launcher& launcher) {
     if (mode_ != GrabMode::pinch) buttonsOnly(in);
     bool retainTap = false;
     if (mode_ == GrabMode::reach && palm_.owner() >= 0) {
-        const auto& sample = in.hands[palm_.owner()].palmSample;
+        const auto& hand = in.hands[palm_.owner()];
+        const auto& sample = hand.palmSample;
+        // The finger temporarily points below the selected object while
+        // cocking a tap. Preserve only a live, already snapped selection.
+        if (in.head && !hand.trackingGap && sample && sample->shape == Hand::PalmSample::point &&
+            sample->indexKnuckle && active().point_ && active().point_->snapPoint &&
+            !active().room_.outlined && palm_.sameLayout(board_) &&
+            poke_.holdCurl(palm_.owner(), sample->aim, sample->grip.position, *sample->indexKnuckle, dt))
+            return;
         retainTap = sample && sample->shape == Hand::PalmSample::point &&
             poke_.retain(palm_.owner(), sample->aim, sample->grip.position, sample->indexKnuckle);
     }
@@ -423,7 +431,8 @@ void Workspace::update(Input in, float dt, Launcher& launcher) {
     // different ray from that same hand a few centimetres to one side.
     if (mode_ == GrabMode::reach) {
         for (auto& h : in.hands)
-            if (h.palmSample && h.palmSample->shape == Hand::PalmSample::point) h.aim.reset();
+            if (h.palmSample && (h.palmSample->shape == Hand::PalmSample::point ||
+                                 h.palmSample->shape == Hand::PalmSample::pair)) h.aim.reset();
     }
 #endif
     if (in.hands[0].center || in.hands[1].center) {

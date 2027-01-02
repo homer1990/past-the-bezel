@@ -76,6 +76,8 @@ struct Panel::Impl {
     struct InputStats {
         XrTime first{}, last{};
         unsigned frames{}, skipped{}, point{}, hover{}, hold{}, gaps{};
+        unsigned pair{}, swipe{}, curl{}, taps{};
+        bool flashed{};
     } stats;
     std::vector<OrbitVertex> handMask;
     bool needHints = true, singleHandHints = false;
@@ -355,13 +357,23 @@ void Panel::Impl::readControls(const XrFrameState& frame) {
                     return h.palmSample && h.palmSample->shape == Hand::PalmSample::point;
                 });
                 stats.hover += workspace.hovered() >= 0;
-                stats.hold += workspace.palmHolding();
+                stats.hold += workspace.palmHolding() && !workspace.swiping();
+                stats.pair += std::any_of(input->hands.begin(), input->hands.end(), [](const Hand& h) {
+                    return h.palmSample && h.palmSample->shape == Hand::PalmSample::pair;
+                });
+                stats.swipe += workspace.swiping();
+                stats.curl += workspace.preparingTap();
+                stats.taps += workspace.poked() && !stats.flashed;
+                stats.flashed = workspace.poked();
                 stats.gaps += workspace.trackingGap();
                 if (time - stats.first >= 5'000'000'000) {
                     __android_log_print(ANDROID_LOG_INFO, "PastTheBezel",
-                        "Reach frames=%u longIntervals=%u pointing=%u onModel=%u holding=%u frozen=%u",
-                        stats.frames,stats.skipped,stats.point,stats.hover,stats.hold,stats.gaps);
+                        "Reach frames=%u longIntervals=%u pointing=%u onModel=%u holding=%u frozen=%u "
+                        "pair=%u swipe=%u curl=%u flashes=%u",
+                        stats.frames,stats.skipped,stats.point,stats.hover,stats.hold,stats.gaps,
+                        stats.pair,stats.swipe,stats.curl,stats.taps);
                     stats = {time,time};
+                    stats.flashed = workspace.poked();
                 }
             }
 #endif

@@ -64,6 +64,8 @@ public:
     bool poked() const { return flash_ > 0; }
     bool trackingGap() const { return palm_.uncertain(); }
     bool palmHolding() const { return palm_.holding(); }
+    bool swiping() const { return palm_.swiping(); }
+    bool preparingTap() const { return poke_.preparing(); }
     std::optional<XrPosef> palmPointer() const { return wipePointer_ ? wipePointer_ : palm_.pointer(); }
 #endif
 private:

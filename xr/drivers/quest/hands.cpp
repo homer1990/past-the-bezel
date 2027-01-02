@@ -149,7 +149,11 @@ void Hands::read(Input& input, XrSpace local, XrTime time) {
                 knuckles[f] = *k;
                 tips[f] = position(tip[f], true);
             }
-            hand.palmSample = reach_[i].update(*wrist, knuckles, tips, complete, position(tip[0]).has_value());
+            // Both rays of a two-finger swipe need tracked joints. Estimates
+            // are still useful for the curled ring and little fingers.
+            const bool middleTracked = position(proximal[1]) && position(tip[1]);
+            hand.palmSample = reach_[i].update(*wrist, knuckles, tips, complete,
+                                               position(tip[0]).has_value(), middleTracked);
             if (complete) {
                 // A fist can assert the runtime's index pinch bit before
                 // the grip detector has even seen a target.

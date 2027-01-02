@@ -32,7 +32,7 @@ The Quest 3 tester confirmed that Trio’s windows appeared and could be moved. 
 
 ## Orbit and Room
 
-**Orbit Reach 0.16** is a Quest test build. The launcher contains eight 3D objects between two control bars. **Show Motion** adds a second window with an offline test clip. Follow starts off. The video, controls and launcher share depth testing in the stereo renderer.
+**Orbit Reach 0.17** is a Quest test build. The launcher contains eight 3D objects between two control bars. **Show Motion** adds a second window with an offline test clip. Follow starts off. The video, controls and launcher share depth testing in the stereo renderer.
 
 ![Orbit with sculpted shortcuts and the Files pedestal highlighted](../docs/quest-orbit.png)
 
@@ -45,10 +45,10 @@ Sign in to GitHub and download the `ptb-quest-orbit` artifact from the latest su
 ```sh
 sha256sum -c ptb-quest-orbit.apk.sha256 &&
 adb install ptb-quest-orbit.apk &&
-adb shell am start -n io.github.homer1990.pastthebezel.reach16/io.github.homer1990.pastthebezel.room.RoomActivity
+adb shell am start -n io.github.homer1990.pastthebezel.reach17/io.github.homer1990.pastthebezel.room.RoomActivity
 ```
 
-Open **Past the Bezel · Orbit Reach 0.16** in **Unknown Sources**. It installs alongside [Reach 0.15](https://github.com/homer1990/past-the-bezel/actions/runs/53252623195), [Reach 0.14](https://github.com/homer1990/past-the-bezel/actions/runs/53251000445), [Orbit Reach 0.13](https://github.com/homer1990/past-the-bezel/actions/runs/53249512642), [Orbit 0.11](https://github.com/homer1990/past-the-bezel/actions/runs/53234089324) and [Room 0.10](https://github.com/homer1990/past-the-bezel/actions/runs/53234089259). If the header says Room and shows a clock, the 3D renderer fell back. Check `adb logcat -d -s PastTheBezel | grep "Orbit unavailable"`.
+Open **Past the Bezel · Orbit Reach 0.17** in **Unknown Sources**. Check for **0.17** under **Orbit** in the top left. It installs alongside [Reach 0.16](https://github.com/homer1990/past-the-bezel/actions/runs/53332878879), [Reach 0.15](https://github.com/homer1990/past-the-bezel/actions/runs/53252623195), [Reach 0.14](https://github.com/homer1990/past-the-bezel/actions/runs/53251000445), [Orbit Reach 0.13](https://github.com/homer1990/past-the-bezel/actions/runs/53249512642), [Orbit 0.11](https://github.com/homer1990/past-the-bezel/actions/runs/53234089324) and [Room 0.10](https://github.com/homer1990/past-the-bezel/actions/runs/53234089259). If the header says Room and shows a clock, the 3D renderer fell back. Check `adb logcat -d -s PastTheBezel | grep "Orbit unavailable"`.
 
 ### Placement near walls
 
@@ -62,7 +62,7 @@ This test checks 45 locations on each panel in both eyes. It responds to broad o
 
 ### Check pointing stability
 
-Aim near the edge of a model, move slowly down onto its name, then point at the neighboring model. The same base should stay lit on the model and label. A small margin keeps a selected model highlighted through a slight miss. A direct hit on another object always wins. Then open Motion and sweep from its picture to the launcher. Make a fist after the ring grows to grab the new window.
+Aim near the edge of a model, move slowly down onto its name, then point at the neighboring model. The same base should stay lit on the model and label. A small margin keeps a selected model highlighted through a slight miss. While aiming, a direct hit on another object wins. A short index curl temporarily holds the original target. Then open Motion and sweep from its picture to the launcher. Make a fist after the ring grows to grab the new window.
 
 The ring snaps to the front of a model or the middle of a recognized control. Pointing in open space still lets you grab the launcher. The optional **Close panels** button uses the ordinary cursor. Orbit measures side-to-side pointing motion on a plane through each model in the launcher's coordinates. It smooths small changes in finger direction while keeping the fingertip and wrist positions for a poke unfiltered. A short gap in essential joint data freezes the previous pointer or grip for up to 80 ms. A tracking gap cannot start a press or grab.
 
@@ -78,18 +78,24 @@ To check whether depth started and which Motion path ran, use this command.
 adb logcat -d -s PastTheBezel | grep -E 'Environment depth|Motion surface fallback|First H.264 frame|Orbit unavailable' | tail -10
 ```
 
-Each `Reach` line counts frames in a five-second interval. `longIntervals` counts gaps over 1.5 predicted display periods. `pointing` counts frames with a recognized pointing hand, `onModel` records frames with a model highlighted, `holding` counts active fist grabs and `frozen` counts frames held during brief tracking gaps. These counters contain no hand coordinates or app names. They do not measure display latency.
+Each `Reach` line counts frames in a five-second interval. `longIntervals` counts gaps over 1.5 predicted display periods. `pointing` counts frames with a recognized pointing hand, `onModel` records frames with a model highlighted, `holding` counts active fist grabs and `frozen` counts frames held during brief tracking gaps. `pair` counts frames with two parallel pointing fingers and `swipe` counts frames with a window captured for rotation. `curl` counts frames spent preparing an index tap. `flashes` counts the starts of visible tap flashes, which can merge on closely spaced taps or clear when a command changes the layout. These counters contain no hand coordinates or app names. They do not measure display latency.
 
 ### Hand controls
 
 | Reach gesture | Result |
 | --- | --- |
-| Extend the index and curl at least two other fingers. Aim at a model or button. | A mint ring appears. The model’s base lights up. |
+| Point with your index and curl your middle, ring and little fingers. Aim at a model or button. | A mint ring appears. The model’s base lights up. |
+| Let the ring settle on **Follow**. Briefly curl the index, then point back at the same switch. Repeat three times. | The ring should stay on Follow through the bend. A coral flash confirms a tap. Each tap should toggle Follow once, even with your arm resting. |
+| After the ring grows, extend your middle finger beside your index. Keep the two fingers together and swipe. | A coral dot marks the window center. Swipe left or right to turn the window and up or down to tilt it. Fold the middle finger or open the hand to leave the window at that angle. |
 | Start with a relaxed pointing finger. Let the ring settle. Straighten the index slightly as you tip your hand down. Your wrist can stay in place. | One press. Return to your relaxed pointing pose to repeat. Try switching **Follow** on and off. A rigid forward push sends no click. Holding a tap sends no repeats. The app launcher separately guards against duplicate launches for 650 ms. |
 | Wait for the ring to grow, then close into a fist. | The coral marker shows the center of the captured window. Move the fist to translate at 1.6×. Small wrist turns tilt and roll at 2× around the window center. Point again or open your hand to release. |
 | Cover the intended window with your open palm, fingers up and palm facing away. Wait for the ring above its top edge to grow and wipe down about 20 cm in half a second. | Motion or Relay closes its panel. A wipe on the launcher opens **Wanna exit?**. Poke **Stay** or **Exit**. The first target stays selected throughout the stroke. |
 
-Reach 0.16 compares the wrist-to-index-knuckle direction with the knuckle-to-tip direction. A test press needs about 7° of index straightening and either 3.5° of downward hand pitch or a 5 mm wrist dip within one stroke. A fully straight finger needs to relax slightly first. The cursor can bridge a small gap around a snapped target. A change to another target or a tracking break cancels the stroke. The thresholds are experimental. Tests simulate fixed-length finger segments and repeated taps at 60, 72, 90 and 120 Hz.
+**Index taps.** Reach measures the angle between the wrist-to-knuckle and knuckle-to-tip directions. A bent finger can sweep across another row during a tap. The launcher holds its original selection for up to 700 ms and checks the target again on return. A distinct curl and return can work with the wrist still. A smaller curl needs a downward hand motion. A tracking gap, sideways turn, fist or page change cancels the prepared tap. The earlier straightening gesture with a wrist dip still works.
+
+**Two-finger rotation.** You can also start with both fingers together. Aim at the window or hold the two fingers upright over it for about 120 ms. Keep your ring and little fingers curled. After capture, the midpoint between the two fingertips controls both angles relative to the starting view. The first 8 mm absorb small tremors. A 7 cm swipe turns a front-facing window about 28°. Moving back to the start undoes the rotation until you release. A brief tracking gap freezes the window and resets the starting position on return. Use a fist to retrieve an outlined window.
+
+The thresholds are experimental. The host tests use synthetic hand joints at 60, 72, 90 and 120 Hz. Try the gestures on **Follow** and **Show Motion** before launching other apps.
 
 The stronger movement and rotation apply to a closed fist in Reach. A 5 cm movement translates the window by 8 cm. A 15° twist rolls it by 30°. Tiny changes are smoothed, and the previous facing and distance limits remain. Release and grab again to continue from a comfortable hand position. Palm mode retains its original sensitivity.
 

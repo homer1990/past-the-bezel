@@ -11,17 +11,21 @@ android {
     compileSdk = 35
     ndkVersion = "27.2.12479018"
     defaultConfig {
+        val revision = when {
+            relay -> 16
+            orbit -> 17
+            else -> 10
+        }
         val variant = when {
             relay -> "Relay"
-            orbit -> "Reach16"
+            orbit -> "Reach$revision"
             else -> "Room"
         }
         applicationId = "io.github.homer1990.pastthebezel.${variant.lowercase()}"
-        val label = if (orbit && !relay) "Orbit Reach 0.16" else variant
+        val label = if (orbit && !relay) "Orbit Reach 0.$revision" else variant
         manifestPlaceholders["ptbLabel"] = "Past the Bezel · $label"
         minSdk = 32
         targetSdk = 34
-        val revision = if (orbit) 16 else 10
         versionCode = revision
         versionName = "0.$revision"
         ndk { abiFilters += "arm64-v8a" }
@@ -39,7 +43,10 @@ android {
             sourceSets.getByName(build).manifest.srcFile("src/depth/AndroidManifest.xml")
     }
     androidResources { noCompress += "mp4" }
-    buildFeatures { prefab = true }
+    buildFeatures {
+        buildConfig = true
+        prefab = true
+    }
     externalNativeBuild {
         cmake {
             path = file("../../CMakeLists.txt")
