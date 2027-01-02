@@ -18,6 +18,12 @@ The [KWin script](kwin/README.md) moves an already-open floating window between 
 
 ## Headset experiments
 
+[Orbit 0.11](xr/README.md#orbit-and-room) puts miniature 3D objects between two floating control bars. Lean to see behind a folder, pinch its label to open it, or try moving the whole launcher with a fist. It installs alongside Room 0.10. [Get the Orbit test build](https://github.com/homer1990/past-the-bezel/actions/runs/53234089324).
+
+![Orbit at an angle with two curved rows of sculpted shortcuts between its controls](docs/quest-orbit.png)
+
+*One eye rendered on a desktop with a simulated app list. On Quest the space between objects is intended to show the room through passthrough.*
+
 [Hinge 0.9](xr/README.md#hinge-window-controls) keeps the three movable Quest Home panels from [Trio](xr/README.md#separate-home-panels). On Quest 3, **Angle pad** opened a separate grid. It stayed level and in place in both modes, with no error on screen. [Get the Home build](https://github.com/homer1990/past-the-bezel/actions/runs/53216949309).
 
 [Hinge 3D 0.9](xr/README.md#android-card) lets you grab the whole panel with [hands](xr/README.md#hand-controls) or [Touch controllers](xr/README.md#touch-controls) after selecting **Open in 3D**. The first hand moves the center. The second can rotate a corner, tilt an edge or resize from inside the video. The regular Home sliders adjust the image inside the frame. Both views play the same local four-second clip. [Get the 3D build](https://github.com/homer1990/past-the-bezel/actions/runs/53217025508).

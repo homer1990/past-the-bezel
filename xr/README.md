@@ -4,6 +4,8 @@ Can an app on the headset keep a window in place while you turn your head? This 
 
 | Build | Where the panel runs | What it can show |
 | --- | --- | --- |
+| [Orbit](#orbit-and-room) | OpenXR with passthrough | A stereo launcher with sculpted shortcuts, app badges and an optional palm gesture. |
+| [Room](#orbit-and-room) | OpenXR with passthrough | A flat launcher, a movable local video and a wrist shortcut to recall the launcher. |
 | [Hinge](#hinge-window-controls) | Quest Home | Three movable panels and an optional linked grid for testing center position, tilt and roll. |
 | [Trio](#separate-home-panels) | Quest Home | Three Android activities with separate tasks and controls on each card. |
 | [Home Check](#quest-home-window-test) | Quest Home | Child windows with requested angles. The test headset limits this app to two tethered children. |
@@ -24,6 +26,54 @@ The Quest 3 tester confirmed that Trio’s windows appeared and could be moved. 
 | --- | --- |
 | Hinge 0.9 in Quest Home | The linked grid appeared. It stayed level and in place in both **Pose only** and **Right edge**. The app showed no error. |
 | Hinge 3D 0.9 in OpenXR | The tester reported that the window controls worked well in the app’s immersive space. |
+| Room 0.10 in OpenXR | The tester tried the launcher and suggested 3D icons and an open-palm grab. Individual app launches, hosting and tracking quality remain unmeasured. |
+
+## Orbit and Room
+
+**Orbit 0.11** puts eight objects in an open volume between two control bars. Each system shortcut has its own model. Other apps use a panel or XR badge carrying their Android icon. The controls and labels are still flat. A single stereo projection layer draws the whole launcher, with depth testing between objects. The Motion video is a separate window.
+
+![Orbit with sculpted shortcuts and the Files pedestal highlighted](../docs/quest-orbit.png)
+
+*Desktop Vulkan render of one eye using simulated apps and a test font. The dark blue background stands in for passthrough. Orbit still needs a headset test.*
+
+### Try it on Quest 3
+
+Sign in to GitHub and download the `ptb-quest-orbit` artifact from the [Orbit build](https://github.com/homer1990/past-the-bezel/actions/runs/53234089324). Extract it and run these commands from the extracted folder with one authorized headset connected.
+
+```sh
+sha256sum -c ptb-quest-orbit.apk.sha256 &&
+adb install ptb-quest-orbit.apk &&
+adb shell am start -n io.github.homer1990.pastthebezel.orbit/io.github.homer1990.pastthebezel.room.RoomActivity
+```
+
+Orbit has its own package and reuses the Room activity. You can also launch **Past the Bezel · Orbit** from **Unknown Sources**. Keep Room and Hinge installed. The [Room build](https://github.com/homer1990/past-the-bezel/actions/runs/53234089259) remains a separate option with a flat launcher. If Orbit shows the Room header and clock, the 3D renderer fell back. Check `adb logcat -d -s PastTheBezel | grep "Orbit unavailable"` for the reason.
+
+1. With **Palm off**, turn **Follow** off and lean sideways. Look for the folder's papers behind its front lip. Aim at an object to light its base. Pinch the object or its name to launch it. Browser opens this project's GitHub page.
+2. Pinch **Grab here to move**. While holding, pinch a corner with the other hand for roll, an edge for tilt, or the inside for size. Select **Show Motion** to bring up the local clip. Touch the marker above your left wrist with your right index finger to recall the launcher.
+3. Switch **Palm** on. Face your open palm toward the middle of the launcher or the video, fingers straight and spread. Hold for about a fifth of a second. A larger mint ring means the gesture is armed.
+4. Close into a fist within about half a second. The pointer turns coral. Move your fist to translate the window, twist to roll, and bend your wrist to tilt. The window rotates around its own center. Open your hand to release. Relax or turn your palm away to resume normal pinches.
+
+The gesture follows changes in the tracked palm pose. It cannot measure forearm and wrist motion independently. The first test to report is whether the ring appears and stays locked as the hand closes. A lost hand, missing joint, system gesture or focus loss cancels the grab. Turning on Palm is optional at every launch.
+
+### Which windows can move?
+
+The launcher and Motion belong to Past the Bezel. **Panels via Quest** launches an app through the system. **Panels via Room** can request up to two hosted 2D panels. Quest controls their placement and can decline a request. Launching another immersive app can interrupt this session. The Meta filter groups shortcuts and likely package names. It cannot verify publishers or make hidden apps visible.
+
+The APK requests hand tracking and window management. It uses compositor passthrough and has no camera, microphone or internet permission. Apps launched from it have their own permissions.
+
+### Build and test
+
+The [portable workspace](workspace) handles geometry, picking and gestures. The [Quest driver](drivers/quest) supplies joint samples, Android app metadata and passthrough. Most of the implementation was AI-generated. Please distinguish desktop test results from headset observations in reports.
+
+With CMake, a C++20 compiler and OpenXR headers, run from the project root without a headset. These tests cover object shapes, labels, picking after rotation, palm capture and release, and the original workspace controls.
+
+```sh
+cmake -S xr/workspace -B build/orbit -DPTB_ORBIT=ON
+cmake --build build/orbit
+ctest --test-dir build/orbit --output-on-failure
+```
+
+For the Android build use the [workflow toolchain](../.github/workflows/quest-orbit.yml) and run `gradle --no-daemon -Porbit -p xr/drivers/quest assembleDebug`. Omit `-Porbit` for Room. Both write to the same Gradle output directory, so copy the APK before switching builds.
 
 ## Hinge window controls
 
