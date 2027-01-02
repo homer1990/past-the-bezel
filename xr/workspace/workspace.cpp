@@ -355,7 +355,7 @@ void Workspace::point(const Input& in, float dt, Launcher& launcher) {
     const XrVector3f reference = hit->contact ? hit->reference :
         XrVector3f{hit->u*surface.width(), hit->v*surface.height(), 0};
     if (!poke_.update(hand, sample->aim, sample->grip.position, palm_.rawContact(),
-                      dt, reference, hit->snapPoint.has_value())) return;
+                      dt, reference, hit->snapPoint.has_value(), sample->indexKnuckle)) return;
     board_.preferred_ = media_.preferred_ = hand;
     flash_ = .105f;
     if (!mediaActive_) {
@@ -402,7 +402,7 @@ void Workspace::update(Input in, float dt, Launcher& launcher) {
     if (mode_ == GrabMode::reach && palm_.owner() >= 0) {
         const auto& sample = in.hands[palm_.owner()].palmSample;
         retainTap = sample && sample->shape == Hand::PalmSample::point &&
-            poke_.retain(palm_.owner(), sample->aim, sample->grip.position);
+            poke_.retain(palm_.owner(), sample->aim, sample->grip.position, sample->indexKnuckle);
     }
     if (mode_ != GrabMode::pinch && !board_.grabbed() && !media_.grabbed() &&
         palm_.update(in, dt, board_, mediaShown_ && !confirming_ ? &media_ : nullptr,

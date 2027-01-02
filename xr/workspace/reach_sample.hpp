@@ -35,6 +35,7 @@ public:
         if (!tips[0] || !indexTracked) return obscured();
         if (full && full->shape == Sample::point) {
             pointing_ = true;
+            full->indexKnuckle = knuckles[0];
             return full;
         }
 
@@ -69,7 +70,7 @@ public:
                                                : XrQuaternionf{1,0,0,0};
         const XrPosef grip = full ? full->grip : XrPosef{{0,0,0,1},wrist};
         pointing_ = true;
-        return Sample{Sample::point, {ray,tip}, grip};
+        return Sample{Sample::point, {ray,tip}, grip, k};
     }
 };
 

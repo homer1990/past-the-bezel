@@ -73,7 +73,8 @@ void motion() {
     expect(f.frame(Sample::curling) && !f.grab.holding(), "Partial close leaked or grabbed");
     expect(f.frame(Sample::fist) && f.grab.holding(), "Fist did not take control");
     expect(!f.grab.mediaActive(), "Grab ignored board in front");
-    constexpr float s = .38268343f, c = .92387953f;
+    // A 22.5-degree wrist turn should give 45 degrees on each axis.
+    constexpr float s = .19509032f, c = .98078528f;
     XrPosef hand = aim;
     for (auto q : {XrQuaternionf{s,0,0,c}, XrQuaternionf{0,s,0,c}, XrQuaternionf{0,0,s,c}}) {
         hand.orientation = q;
@@ -82,16 +83,63 @@ void motion() {
         const auto p = f.board.pose();
         expect(near(p.position.x, 0) && near(p.position.y, 0) && near(p.position.z, -1.5f),
                "Wrist rotation moved the centre");
-        expect(near(p.orientation.x, q.x) && near(p.orientation.y, q.y) && near(p.orientation.z, q.z),
-               "Wrong orientation or rotation drift");
+        expect(near(p.orientation.x, 2*c*q.x) && near(p.orientation.y, 2*c*q.y) &&
+               near(p.orientation.z, 2*c*q.z) && near(p.orientation.w, .92387953f),
+               "Wrong amplified orientation or rotation drift");
     }
     hand.position = {.22f,.01f,-.5f};
-    f.frame(Sample::fist, hand);
+    for (int i=0; i<90; ++i) f.frame(Sample::fist, hand);
     const auto p = f.board.pose().position;
-    expect(near(p.x,.07f) && near(p.y,-.04f) && near(p.z,-1.6f), "Translation not relative to fist");
+    expect(near(p.x,.112f) && near(p.y,-.064f) && near(p.z,-1.66f), "Wrong translation gain or drift");
     expect(f.frame(Sample::open) && !f.grab.holding() && !f.grab.pointer(), "Opening failed to release");
     expect(near(f.board.pose().position.x,p.x), "Release snapped panel back");
     expect(!f.board.grabbed() && !f.board.paused(), "Pinch actions escaped capture");
+}
+
+void heldStability() {
+    Fixture f;
+    f.arm();
+    f.frame(Sample::fist);
+    auto hand = aim;
+    hand.position.x += .05f;
+    hand.orientation = {0,0,std::sin(.2f),std::cos(.2f)};
+    f.frame(Sample::fist, hand);
+    // Resting jitter after a deliberate motion must not get amplified.
+    for (int i=0; i<80; ++i) {
+        const float side = i%2 ? 1.f : -1.f;
+        auto noisy = hand;
+        noisy.position.x += side*.001f;
+        const float half = .2f+side*.008f;
+        noisy.orientation = {0,0,side*std::sin(half),side*std::cos(half)};
+        f.frame(Sample::fist, noisy);
+        const auto p = f.board.pose();
+        expect(std::abs(p.position.x-.08f)<.001f &&
+               std::abs(p.orientation.z-std::sin(.4f))<.008f, "Held jitter amplified");
+    }
+    // A half-turn of the hand should bring the panel through a full turn.
+    for (int i=16; i<=20; ++i) {
+        const float half = i*.08726646f;
+        hand.orientation = {0,0,std::sin(half),std::cos(half)};
+        f.frame(Sample::fist, hand);
+        const auto right = f.board.offset(1,0,0).position;
+        expect(near(right.x-f.board.pose().position.x,std::cos(4*half)) &&
+               near(right.y,std::sin(4*half)), "Roll wrapped at half turn");
+    }
+    hand = aim;
+    hand.position.z += .75f;
+    hand.orientation = {0,0,std::sin(.2f),std::cos(.2f)};
+    f.frame(Sample::fist, hand);
+    expect(near(f.board.pose().position.z,-1.5f) && near(f.board.pose().orientation.z,std::sin(.4f)),
+           "Gain bypassed near limit or blocked free rotation");
+    hand = aim;
+    hand.position.x += .1f;
+    hand.orientation = {std::sin(.5f),0,0,std::cos(.5f)};
+    f.frame(Sample::fist, hand);
+    expect(near(f.board.pose().position.x,.16f) && near(f.board.pose().orientation.z,std::sin(.4f)),
+           "Extreme tilt hid the panel or prevented translation");
+    hand.orientation = {std::sin(1.3f),0,0,std::cos(1.3f)};
+    f.frame(Sample::fist, hand);
+    expect(near(f.board.pose().orientation.z,std::sin(.4f)), "Tilt flipped across the hidden side");
 }
 
 void twist() {
@@ -135,7 +183,7 @@ void twist() {
             expect(near(pose.orientation.x,0) && near(pose.orientation.y,0),
                    "Off-axis twist leaked into tilt");
             const auto right = f.board.offset(1,0,0).position;
-            expect(near(right.x,std::cos(i*rightAngle/10)) && near(right.y,std::sin(i*rightAngle/10)),
+            expect(near(right.x,std::cos(i*rightAngle/5)) && near(right.y,std::sin(i*rightAngle/5)),
                    "Incorrect knuckle roll");
         }
         expect(frame(rightAngle,true) && !f.grab.holding(), "Extending index failed to release");
@@ -472,7 +520,7 @@ void controls() {
     hand.center = false;
     hand.palmSample->grip.position.x += .1f;
     step();
-    expect(near(space.board().pose().position.x, .1f), "Live workspace lost the palm");
+    expect(near(space.board().pose().position.x, .16f), "Live workspace lost the fist gain");
     hand.palmSample.reset();
     step();
     step();
@@ -499,6 +547,7 @@ void controls() {
 int main() {
     shapes();
     motion();
+    heldStability();
     twist();
     originalPalm();
     cursorAlignment();

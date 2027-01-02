@@ -47,7 +47,7 @@ private:
     float dwell_ = 0, transition_ = 0, gap_ = 0;
     int slot_ = -1;
     std::uint32_t layout_ = 0;
-    XrPosef handStart_{}, panelStart_{};
+    XrPosef handStart_{}, panelStart_{}, filteredGrip_{};
     XrQuaternionf align_{};
     std::optional<XrPosef> pointer_;
     XrVector3f rawContact_{};

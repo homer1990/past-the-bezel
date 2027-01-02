@@ -57,6 +57,25 @@ XrQuaternionf align(Vec from, Vec to) {
     const auto axis = cross(from, to);
     return normalized(axis.x, axis.y, axis.z, w);
 }
+
+// Dampen tracking noise only while holding. A deliberate turn can arrive
+// immediately even when the wrist is still, and vice versa.
+XrPosef followGrip(XrPosef previous, XrPosef current, float dt) {
+    const float decay = std::exp(-dt/.04f);
+    auto weight = [decay](float distance, float noise) {
+        return 1.f - decay*std::clamp((4.f-distance/noise)/3.f, 0.f, 1.f);
+    };
+    const auto p = previous.position, d = subtract(current.position, p);
+    const float move = weight(length(d), .002f);
+    const auto q = previous.orientation, r = current.orientation;
+    const auto turn = compose(r, inverse(q));
+    // The vector part has length sin(angle/2). Filter below ~1.5 degrees
+    // and interpolate on the short arc even when the runtime flips signs.
+    const float t = weight(length({turn.x, turn.y, turn.z}), .0131f);
+    const float u = turn.w < 0 ? -t : t;
+    return {normalized((1-t)*q.x+u*r.x, (1-t)*q.y+u*r.y, (1-t)*q.z+u*r.z, (1-t)*q.w+u*r.w),
+            {p.x+move*d.x, p.y+move*d.y, p.z+move*d.z}};
+}
 } // namespace
 
 std::optional<Sample> samplePalm(Vec wrist, const std::array<Vec, 4>& knuckles,
@@ -185,7 +204,7 @@ bool PalmGrab::update(const Input& in, float dt, Placement& board, Placement* me
             // Resume motion at the frozen pose. Avoid applying travel
             // from the missing frames or grabbing with an unseen fist.
             if (holding_) {
-                handStart_ = s->grip;
+                filteredGrip_ = handStart_ = s->grip;
                 panelStart_ = (media_ ? *media : board).pose();
             } else if (s->shape != ready) return release();
             gap_ = 0;
@@ -268,7 +287,7 @@ bool PalmGrab::update(const Input& in, float dt, Placement& board, Placement* me
         if (sample->shape != Sample::fist) return true;
         if (target.room_.outlined) target.bringForward(in.head->position);
         target.room_.initial = false;
-        handStart_ = hand;
+        filteredGrip_ = handStart_ = hand;
         panelStart_ = target.pose();
         if (!legacy)
             align_ = align(rotate(hand.orientation, forward), rotate(panelStart_.orientation, forward));
@@ -294,21 +313,31 @@ bool PalmGrab::update(const Input& in, float dt, Placement& board, Placement* me
         transition_ = 0;
     }
 
-    // Translate independently of rotation. Only Reach maps the initial
-    // wrist axis onto the panel normal. Palm applies the raw pose delta.
-    const auto p = panelStart_.position, h = hand.position, start = handStart_.position;
-    const Vec next{p.x + (h.x-start.x), p.y + (h.y-start.y), p.z + (h.z-start.z)};
+    // Apply gain once to displacement from the grab pose. Rotation stays
+    // about the panel centre. Original Palm still uses the raw pose delta.
+    if (!legacy) filteredGrip_ = followGrip(filteredGrip_, hand, dt);
+    const auto& grip = legacy ? hand : filteredGrip_;
+    const float gain = legacy ? 1.f : 1.6f;
+    const auto p = panelStart_.position, d = subtract(grip.position, handStart_.position);
+    const Vec next{p.x+gain*d.x, p.y+gain*d.y, p.z+gain*d.z};
     const auto eye = in.head->position;
     const float depth = length(subtract(eye, next));
-    const auto delta = compose(hand.orientation, inverse(handStart_.orientation));
+    const auto delta = compose(grip.orientation, inverse(handStart_.orientation));
+    // Squaring a unit quaternion doubles tilt and roll continuously, even
+    // across a half turn and for either sign of the same hand orientation.
     const auto aligned = legacy ? delta : compose(compose(align_, delta), inverse(align_));
-    const auto r = compose(aligned, panelStart_.orientation);
+    const auto halfway = compose(aligned, panelStart_.orientation);
+    const auto r = legacy ? halfway : compose(aligned, halfway);
     // Keep the front face accessible and respect the normal depth limits.
     // A depth limit never freezes wrist rotation, and an extreme tilt
     // never freezes translation. Keep just enough front face to grab again.
     if (depth >= .35f && depth <= 5) target.position_ = next;
     const auto toPanel = subtract(target.position_, eye);
-    if (dot(toPanel, rotate(r, forward)) > .05f*length(toPanel)) target.orientation_ = r;
+    // Check halfway too, so very large tilts cannot cross the hidden side
+    // and suddenly reappear at the opposite edge.
+    const float minimum = .05f*length(toPanel);
+    auto visible = [&](XrQuaternionf q) { return dot(toPanel, rotate(q, forward)) > minimum; };
+    if (visible(r) && (legacy || visible(halfway))) target.orientation_ = r;
     // A closed hand has no pointing ray. The coral marker indicates
     // the centre of rotation until a fresh aim is measured.
     pointer_ = target.offset(0, 0, .003f);

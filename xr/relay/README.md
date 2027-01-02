@@ -1,4 +1,4 @@
-# Relay 0.15
+# Relay 0.16
 
 Mirror a single window from a Linux desktop into Past the Bezel on Quest 3. The application stays on the PC. Your keyboard and mouse still work there. Grab, tilt and resize its image on the headset using Orbit’s controls.
 

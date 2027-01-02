@@ -27,6 +27,7 @@ struct Hand {
         enum Shape { point, spread, open, curling, fist, obscured } shape;
         XrPosef aim;  // -Z follows the extended index or the palm normal
         XrPosef grip; // Reach uses the wrist/knuckle frame, Palm uses its aim
+        std::optional<XrVector3f> indexKnuckle{}; // Raw, independent of cursor filtering.
     };
     std::optional<PalmSample> palmSample, legacyPalm;
     // The other fingers must stay extended for a deliberate button pinch.

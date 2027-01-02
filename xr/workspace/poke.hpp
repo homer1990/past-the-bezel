@@ -12,8 +12,8 @@
 
 namespace ptb {
 
-// Feed a pointing hand on one target. The finger extends relative to
-// the wrist as the wrist dips. A rigid hand can never build extension.
+// One target, one hand, one event per stroke. Measure the index against
+// the rigid part of the hand. A rigid wrist rotation cannot open a finger.
 class Poke {
     using Vec = XrVector3f;
     static Vec delta(Vec a, Vec b) { return {a.x-b.x, a.y-b.y, a.z-b.z}; }
@@ -22,31 +22,54 @@ class Poke {
     static Vec direction(XrQuaternionf q) {
         return {-2*(q.x*q.z + q.w*q.y), -2*(q.y*q.z - q.w*q.x), 2*(q.x*q.x + q.y*q.y)-1};
     }
+    struct Angles { float bend, pitch; };
+    static std::optional<Angles> angles(Vec wrist, Vec knuckle, Vec tip) {
+        const Vec base = delta(knuckle,wrist), index = delta(tip,knuckle);
+        const float a = length(base), b = length(index);
+        if (!(a >= .025f && a <= .16f && b >= .015f && b <= .16f)) return {};
+        // The included angle is invariant under translation and rigid roll.
+        // Pitch here is hand elevation in the room, not forearm flexion.
+        return Angles{std::acos(std::clamp(dot(base,index)/(a*b),-1.f,1.f)),
+                      std::atan2(base.y, std::hypot(base.x,base.z))};
+    }
+    static constexpr float rad = .01745329252f;
 
 public:
     void cancel() { *this = {}; }
 
     // Let a dip finish over a narrow gutter. A different actual target,
     // a new hand or a tracking gap still cancels the stroke in Workspace.
-    bool retain(int hand, XrPosef aim, Vec wrist) const {
+    bool retain(int hand, XrPosef aim, Vec wrist, std::optional<Vec> knuckle = {}) const {
         if (!armed_ || pressed_ || hand != hand_ || elapsed_ > .22f) return false;
         const Vec movement = delta(wrist,wrist_);
+        if (knuckle || start_) {
+            if (!knuckle || !start_) return false;
+            const auto pose = angles(wrist,*knuckle,aim.position);
+            return pose && length(movement) < .045f &&
+                start_->bend - pose->bend > 2*rad &&
+                (start_->pitch - pose->pitch > rad || movement.y < -.002f) &&
+                dot(direction(aim.orientation),axis_) > .985f;
+        }
         return movement.y <= -.003f && length(movement) < .055f &&
             length(delta(aim.position,wrist)) > reach_+.0015f &&
             dot(direction(aim.orientation),axis_) > .994f;
     }
 
     bool update(int hand, XrPosef aim, Vec wrist, Vec contact, float dt,
-                std::optional<Vec> localReference = {}, bool snapped = false) {
+                std::optional<Vec> localReference = {}, bool snapped = false,
+                std::optional<Vec> knuckle = {}) {
         const auto tip = aim.position;
         const auto q = aim.orientation;
         const Vec ray = direction(q);
         const Vec target = delta(contact,tip);
         const float range = length(target), reach = length(delta(tip,wrist));
         const Vec reference = localReference.value_or(contact);
+        const auto pose = knuckle ? angles(wrist,*knuckle,tip) : std::nullopt;
+        const bool stroke = snapped && retain(hand,aim,wrist,knuckle);
         if (hand < 0 || hand > 1 || !(dt > 0 && dt <= .06f) ||
+            (knuckle && !pose) ||
             !(std::abs(q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w-1) < .01f &&
-              dot(ray,target) > (snapped ? .987f : .995f)*range &&
+              dot(ray,target) > (stroke && pose ? .975f : snapped ? .987f : .995f)*range &&
               reach >= .055f && reach <= .27f && std::isfinite(length(reference)))) {
             cancel();
             return false;
@@ -56,12 +79,13 @@ public:
             tip_ = tip;
             wrist_ = wrist;
             reach_ = reach;
+            start_ = pose;
             contact_ = reference;
             axis_ = ray;
             elapsed_ = 0;
             steps_ = 0;
         };
-        if (hand_ != hand) {
+        if (hand_ != hand || pose.has_value() != start_.has_value()) {
             cancel();
             anchor();
             return false;
@@ -69,12 +93,20 @@ public:
 
         const Vec finger = delta(tip,tip_), arm = delta(wrist,wrist_);
         const float extension = reach - reach_, down = -arm.y;
+        const float opening = pose ? start_->bend - pose->bend : 0;
+        const float dip = pose ? start_->pitch - pose->pitch : 0;
         if (pressed_) {
             // Track overshoot. Both a relaxed finger and a raised wrist are
             // needed before another tap. No repeat timer on a held pose.
             reach_ = std::max(reach_,reach);
             wrist_.y = std::min(wrist_.y,wrist.y);
-            if (extension <= -.005f && down <= -.006f) {
+            if (pose) {
+                start_->bend = std::min(start_->bend,pose->bend);
+                start_->pitch = std::min(start_->pitch,pose->pitch);
+            }
+            const bool relaxed = pose ? (opening < -4*rad && (dip < -2*rad || down < -.003f))
+                                      : (extension <= -.005f && down <= -.006f);
+            if (relaxed) {
                 pressed_ = false;
                 anchor();
             }
@@ -82,7 +114,7 @@ public:
         }
 
         const float drift = .018f + std::min(.15f,(snapped ? .085f : .04f)*range);
-        if (dot(ray,axis_) < (snapped ? .994f : .995f) ||
+        if (dot(ray,axis_) < (stroke && pose ? .985f : snapped ? .994f : .995f) ||
             length(delta(reference,contact_)) > drift ||
             std::hypot(arm.x,arm.z) > .035f || std::abs(down) > .055f ||
             length(finger) > .065f || std::abs(extension) > .04f) {
@@ -97,11 +129,14 @@ public:
             }
             return false;
         }
-        if (extension <= -.002f || down < -.003f) {
+        // Follow recovery back to the relaxed pose. Never integrate offsets.
+        if (pose ? (opening < -2*rad || (dip < -3*rad && down < .002f))
+                 : (extension <= -.002f || down < -.003f)) {
             anchor(); // Follow the return stroke to its relaxed pose.
             return false;
         }
-        if (extension < .002f && down < .003f) {
+        if (pose ? (opening < 2*rad && dip < 1.5f*rad && down < .002f)
+                 : (extension < .002f && down < .003f)) {
             elapsed_ = 0;
             steps_ = 0;
             return false;
@@ -109,12 +144,15 @@ public:
         // Reject one-frame jumps, slow drift and a rigid forward punch.
         elapsed_ += dt;
         ++steps_;
-        if (elapsed_ > .23f || (steps_ == 1 && extension >= .007f && down >= .009f)) {
+        // With a measured knuckle, even a small arc gives a useful signal.
+        // The two-point fallback supports inputs that have no knuckle data.
+        const bool complete = pose ? (opening >= 7*rad && (dip >= 3.5f*rad || down >= .005f))
+                                   : (extension >= .007f && down >= .009f);
+        if (elapsed_ > .23f || (steps_ == 1 && complete)) {
             cancel();
             return false;
         }
-        if (extension >= .007f && down >= .009f && elapsed_ >= .03f &&
-            dot(delta(finger,arm),axis_) >= .004f) {
+        if (complete && elapsed_ >= .03f && (pose || dot(delta(finger,arm),axis_) >= .004f)) {
             pressed_ = true;
             anchor();
             return true;
@@ -125,6 +163,7 @@ public:
 private:
     int hand_ = -1;
     Vec tip_{}, wrist_{}, contact_{}, axis_{};
+    std::optional<Angles> start_;
     bool armed_ = false, pressed_ = false;
     float elapsed_ = 0, reach_ = 0;
     int steps_ = 0;

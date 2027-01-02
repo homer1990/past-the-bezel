@@ -32,7 +32,7 @@ The Quest 3 tester confirmed that Trio’s windows appeared and could be moved. 
 
 ## Orbit and Room
 
-**Orbit Reach 0.15** is a Quest test build. The launcher contains eight 3D objects between two control bars. **Show Motion** adds a second window with an offline test clip. Follow starts off. The video, controls and launcher share depth testing in the stereo renderer.
+**Orbit Reach 0.16** is a Quest test build. The launcher contains eight 3D objects between two control bars. **Show Motion** adds a second window with an offline test clip. Follow starts off. The video, controls and launcher share depth testing in the stereo renderer.
 
 ![Orbit with sculpted shortcuts and the Files pedestal highlighted](../docs/quest-orbit.png)
 
@@ -45,10 +45,10 @@ Sign in to GitHub and download the `ptb-quest-orbit` artifact from the latest su
 ```sh
 sha256sum -c ptb-quest-orbit.apk.sha256 &&
 adb install ptb-quest-orbit.apk &&
-adb shell am start -n io.github.homer1990.pastthebezel.reach15/io.github.homer1990.pastthebezel.room.RoomActivity
+adb shell am start -n io.github.homer1990.pastthebezel.reach16/io.github.homer1990.pastthebezel.room.RoomActivity
 ```
 
-Open **Past the Bezel · Orbit Reach 0.15** in **Unknown Sources**. It installs alongside [Reach 0.14](https://github.com/homer1990/past-the-bezel/actions/runs/53251000445), [Orbit Reach 0.13](https://github.com/homer1990/past-the-bezel/actions/runs/53249512642), [Orbit 0.11](https://github.com/homer1990/past-the-bezel/actions/runs/53234089324) and [Room 0.10](https://github.com/homer1990/past-the-bezel/actions/runs/53234089259). If the header says Room and shows a clock, the 3D renderer fell back. Check `adb logcat -d -s PastTheBezel | grep "Orbit unavailable"`.
+Open **Past the Bezel · Orbit Reach 0.16** in **Unknown Sources**. It installs alongside [Reach 0.15](https://github.com/homer1990/past-the-bezel/actions/runs/53252623195), [Reach 0.14](https://github.com/homer1990/past-the-bezel/actions/runs/53251000445), [Orbit Reach 0.13](https://github.com/homer1990/past-the-bezel/actions/runs/53249512642), [Orbit 0.11](https://github.com/homer1990/past-the-bezel/actions/runs/53234089324) and [Room 0.10](https://github.com/homer1990/past-the-bezel/actions/runs/53234089259). If the header says Room and shows a clock, the 3D renderer fell back. Check `adb logcat -d -s PastTheBezel | grep "Orbit unavailable"`.
 
 ### Placement near walls
 
@@ -85,11 +85,13 @@ Each `Reach` line counts frames in a five-second interval. `longIntervals` count
 | Reach gesture | Result |
 | --- | --- |
 | Extend the index and curl at least two other fingers. Aim at a model or button. | A mint ring appears. The model’s base lights up. |
-| Start with a relaxed pointing finger. Let the ring settle, straighten the index a little and dip your wrist together. Keep your elbow still. | One press. Lift the wrist and relax the finger to repeat. Try switching **Follow** on and off. A rigid forward push sends no click. Holding a tap sends no repeats. The app launcher separately guards against duplicate launches for 650 ms. |
-| Wait for the ring to grow, then close into a fist. | The coral marker shows the center of the captured window. Move the fist, twist the forearm to roll or bend the wrist to tilt. Point again or open your hand to release. |
+| Start with a relaxed pointing finger. Let the ring settle. Straighten the index slightly as you tip your hand down. Your wrist can stay in place. | One press. Return to your relaxed pointing pose to repeat. Try switching **Follow** on and off. A rigid forward push sends no click. Holding a tap sends no repeats. The app launcher separately guards against duplicate launches for 650 ms. |
+| Wait for the ring to grow, then close into a fist. | The coral marker shows the center of the captured window. Move the fist to translate at 1.6×. Small wrist turns tilt and roll at 2× around the window center. Point again or open your hand to release. |
 | Cover the intended window with your open palm, fingers up and palm facing away. Wait for the ring above its top edge to grow and wipe down about 20 cm in half a second. | Motion or Relay closes its panel. A wipe on the launcher opens **Wanna exit?**. Poke **Stay** or **Exit**. The first target stays selected throughout the stroke. |
 
-The initial tap thresholds are 7 mm of added wrist-to-tip reach and 9 mm of downward wrist motion, with no required forward wrist travel. They are experimental. The tests use simulated joint sequences.
+Reach 0.16 compares the wrist-to-index-knuckle direction with the knuckle-to-tip direction. A test press needs about 7° of index straightening and either 3.5° of downward hand pitch or a 5 mm wrist dip within one stroke. A fully straight finger needs to relax slightly first. The cursor can bridge a small gap around a snapped target. A change to another target or a tracking break cancels the stroke. The thresholds are experimental. Tests simulate fixed-length finger segments and repeated taps at 60, 72, 90 and 120 Hz.
+
+The stronger movement and rotation apply to a closed fist in Reach. A 5 cm movement translates the window by 8 cm. A 15° twist rolls it by 30°. Tiny changes are smoothed, and the previous facing and distance limits remain. Release and grab again to continue from a comfortable hand position. Palm mode retains its original sensitivity.
 
 **Reach** starts by default. Tap the mode button to cycle through **Palm**, **Pinch** and back to **Reach**. Palm uses an open palm to aim before closing the fist. In both one-handed modes, isolated index pinches can still click buttons on release. Pinch dragging, the middle-finger recenter gesture and wrist recall are disabled there. Select Pinch to restore the earlier two-hand controls for moving, sizing and rotating.
 
