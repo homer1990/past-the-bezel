@@ -21,6 +21,9 @@ int pixel(float fraction, int extent) {
 } // namespace
 
 void Workspace::cancel() {
+#ifdef PTB_ORBIT
+    palm_.cancel();
+#endif
     board_.cancelGrab();
     media_.cancelGrab();
     watch_.reset();
@@ -29,6 +32,9 @@ void Workspace::cancel() {
 }
 
 void Workspace::arrange(const XrPosef& head) {
+#ifdef PTB_ORBIT
+    palm_.cancel();
+#endif
     board_.recenter(head);
     board_.width_ = 1.25f;
     media_.recenter(head);
@@ -103,6 +109,17 @@ void Workspace::update(Input in, float dt, Launcher& launcher) {
     if (exiting_) return;
     dt = std::clamp(dt, 0.f, 0.05f);
     if (!initialized_ && in.head) arrange(*in.head);
+#ifdef PTB_ORBIT
+    if (palmEnabled_ && !board_.grabbed() && !media_.grabbed() &&
+        palm_.update(in, dt, board_, mediaShown_ ? &media_ : nullptr, mediaFront_)) {
+        mediaActive_ = palm_.mediaActive();
+        if (palm_.holding()) mediaFront_ = mediaActive_;
+        watch_.reset();
+        watchReady_ = false;
+        reference_.reset();
+        return;
+    }
+#endif
     if (in.hands[0].center || in.hands[1].center) {
         if (in.head) arrange(*in.head);
         return;
@@ -152,6 +169,12 @@ void Workspace::update(Input in, float dt, Launcher& launcher) {
             following_ = !following_;
             reference_.reset();
             break;
+#ifdef PTB_ORBIT
+        case Command::togglePalm:
+            palm_.cancel();
+            palmEnabled_ = !palmEnabled_;
+            break;
+#endif
         case Command::exit: exiting_ = true; break;
         default: break;
         }

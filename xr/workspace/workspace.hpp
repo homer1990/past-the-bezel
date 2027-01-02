@@ -6,12 +6,15 @@
 #pragma once
 
 #include "panel/placement.hpp"
+#ifdef PTB_ORBIT
+#include "palm.hpp"
+#endif
 
 namespace ptb {
 
 // Board content and app activation are supplied by the device driver.
 // x,y refer to top-left-origin pixels on the launcher's 1280 × 720 surface.
-enum class Command { drag, redraw, toggleMedia, recenter, exit, toggleFollow };
+enum class Command { drag, redraw, toggleMedia, recenter, exit, toggleFollow, togglePalm };
 class Launcher {
 public:
     virtual Command select(int x, int y) = 0;
@@ -31,7 +34,24 @@ public:
     bool following() const { return following_; }
     bool exiting() const { return exiting_; }
     std::optional<XrPosef> watch() const { return watch_; }
+#ifdef PTB_ORBIT
+    void setOrbit(const OrbitScene* scene) {
+        cancel();
+        board_.orbit_ = scene;
+        palmEnabled_ = false;
+    }
+    int hovered() const {
+        return !mediaActive_ && !board_.grabbed() && board_.point_ ? board_.point_->slot : -1;
+    }
+    bool palmEnabled() const { return palmEnabled_; }
+    bool palmHolding() const { return palm_.holding(); }
+    std::optional<XrPosef> palmPointer() const { return palm_.pointer(); }
+#endif
 private:
+#ifdef PTB_ORBIT
+    PalmGrab palm_;
+    bool palmEnabled_ = false;
+#endif
     Placement board_, media_;
     bool mediaShown_ = false, mediaFront_ = false, mediaActive_ = false;
     bool following_ = true, exiting_ = false, initialized_ = false;

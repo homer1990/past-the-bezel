@@ -30,27 +30,40 @@ void Board::open(void* vm, void* activity) {
     require(changed_, "No board state");
     draw_ = env_->GetMethodID(cls, "drawBoard", "(Ljava/nio/ByteBuffer;ZZZ)V");
     require(draw_, "No board painter");
+#ifdef PTB_ORBIT
+    drawOrbit_ = env_->GetMethodID(cls, "drawOrbit", "(Ljava/nio/ByteBuffer;ZZZZ)I");
+    require(drawOrbit_, "No Orbit atlas painter");
+#endif
     env_->DeleteLocalRef(cls);
     pixels_.resize(Panel::bytes);
 }
 
 Command Board::select(int x, int y) {
     int code = env_->CallIntMethod(activity_, select_, x, y);
-    require(code >= 0 && code <= 5, "Invalid Room command");
+    require(code >= 0 && code <= (orbit_ ? 6 : 5), "Invalid Room command");
     if (code) dirty_ = true;
     return static_cast<Command>(code);
 }
 
-std::span<const std::uint8_t> Board::changes(bool room, bool media, bool follow, XrTime time) {
+std::span<const std::uint8_t> Board::changes(bool room, bool media, bool follow, XrTime time,
+                                             bool orbit, bool palm) {
     if (time >= nextCheck_) {
         nextCheck_ = time + 200'000'000;
         if (env_->CallBooleanMethod(activity_, changed_)) dirty_ = true;
         require(true, "Cannot check board");
     }
-    if (!dirty_ && room == room_ && media == media_ && follow == follow_) return {};
+    if (!dirty_ && room == room_ && media == media_ && follow == follow_ &&
+        orbit == orbit_ && palm == palm_) return {};
     auto bytes = env_->NewDirectByteBuffer(pixels_.data(), static_cast<jlong>(pixels_.size()));
     require(bytes, "Cannot map board pixels");
-    env_->CallVoidMethod(activity_, draw_, bytes, room, media, follow);
+#ifdef PTB_ORBIT
+    if (orbit)
+        page_ = static_cast<std::uint32_t>(env_->CallIntMethod(activity_, drawOrbit_, bytes, room, media, follow, palm));
+    else
+#endif
+        env_->CallVoidMethod(activity_, draw_, bytes, room, media, follow);
+    orbit_ = orbit;
+    palm_ = palm;
     env_->DeleteLocalRef(bytes);
     require(true, "Cannot draw board");
     dirty_ = false;

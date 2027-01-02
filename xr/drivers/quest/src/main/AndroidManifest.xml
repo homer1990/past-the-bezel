@@ -43,11 +43,11 @@
         </intent>
     </queries>
 
-    <application android:label="Past the Bezel · Room"
+    <application android:label="${ptbLabel}"
         android:allowBackup="false" android:hardwareAccelerated="true"
         android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
         <meta-data android:name="com.oculus.supportedDevices" android:value="quest3" />
-        <activity android:name=".RoomActivity" android:exported="true"
+        <activity android:name="io.github.homer1990.pastthebezel.room.RoomActivity" android:exported="true"
             android:launchMode="singleTask" android:screenOrientation="landscape"
             android:resizeableActivity="false"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode">

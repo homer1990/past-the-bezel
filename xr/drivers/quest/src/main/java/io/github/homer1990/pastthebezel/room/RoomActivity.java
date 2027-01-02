@@ -238,12 +238,25 @@ public final class RoomActivity extends NativeActivity {
 
     /** ARGB_8888 copy on arm64 yields little-endian, premultiplied RGBA bytes. */
     public void drawBoard(ByteBuffer pixels, boolean roomVisible, boolean movieVisible, boolean follow) {
+        paintBoard(pixels, roomVisible, movieVisible, follow, false, false);
+    }
+
+    /** Return the models for this exact atlas, four bits per slot, low slot first. */
+    public int drawOrbit(ByteBuffer pixels, boolean roomVisible, boolean movieVisible, boolean follow, boolean palm) {
+        return paintBoard(pixels, roomVisible, movieVisible, follow, true, palm);
+    }
+
+    private int paintBoard(ByteBuffer pixels, boolean roomVisible, boolean movieVisible, boolean follow,
+                           boolean orbit, boolean palm) {
         dirty.set(false);
         minute = System.currentTimeMillis() / 60_000;
         targets.clear();
         canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR);
-        box(0, 0, 1280, 720, 42, NAVY);
-        header(roomVisible, follow);
+        if (orbit) {
+            box(8, 4, 1264, 183, 34, NAVY);
+            box(8, 527, 1264, 185, 34, NAVY);
+        } else box(0, 0, 1280, 720, 42, NAVY);
+        header(roomVisible, follow, orbit, palm);
         List<Tile> all = catalog;
         List<Tile> shown = new ArrayList<>();
         int[] counts = new int[FILTERS.length];
@@ -255,15 +268,22 @@ public final class RoomActivity extends NativeActivity {
         page = Math.min(page, pages - 1);
         navigation(counts, pages);
         if (shown.isEmpty()) {
+            if (orbit) box(114, 310, 1052, 80, 36, NAVY);
             text(scanning.get() ? "Finding apps…" : "No apps visible in this category",
                     640, 350, 32, SOFT, 1080);
         }
-        for (int i = 0; i < PAGE_SIZE && page * PAGE_SIZE + i < shown.size(); i++)
-            tile(shown.get(page * PAGE_SIZE + i), 40 + i % 4 * 304, 188 + i / 4 * 170);
-        footer(movieVisible);
+        int layout = 0;
+        for (int i = 0; i < PAGE_SIZE && page * PAGE_SIZE + i < shown.size(); i++) {
+            Tile app = shown.get(page * PAGE_SIZE + i);
+            int kind = app.shortcut >= 0 ? app.shortcut : app.immersive() ? 9 : 8;
+            layout |= (kind + 1) << (4 * i);
+            tile(app, 40 + i % 4 * 304, 188 + i / 4 * 170, orbit);
+        }
+        footer(movieVisible, orbit, palm);
         pixels.rewind();
         board.copyPixelsToBuffer(pixels);
         pixels.rewind();
+        return layout;
     }
 
     private static final int NAVY = 0xff0d1726, SLATE = 0xff1d3046, SEA = 0xff15353f;
@@ -297,11 +317,11 @@ public final class RoomActivity extends NativeActivity {
 
     private void line(int x, int y, int u, int v) { canvas.drawLine(x, y, u, v, paint); }
 
-    private void header(boolean roomVisible, boolean follow) {
+    private void header(boolean roomVisible, boolean follow, boolean orbit, boolean palm) {
         stroke(MINT, 5);
         canvas.drawRoundRect(44, 44, 90, 81, 8, 8, paint);
         box(61, 29, 49, 39, 8, MINT);
-        text("Room", 185, 55, 42, PAPER, 135);
+        text(orbit ? "Orbit" : "Room", 185, 55, 42, PAPER, 135);
         box(272, 22, 176, 66, 22, follow ? MINT : SLATE);
         text(follow ? "Follow on" : "Follow off", 360, 55, 23, follow ? NAVY : PAPER, 154);
         targets.add(new Target(272, 22, 176, 66, 22, () -> 5));
@@ -312,7 +332,11 @@ public final class RoomActivity extends NativeActivity {
         box(838, 29, 250, 52, 26, roomVisible ? SEA : 0xff402a2b);
         box(855, 48, 14, 14, 7, color);
         text(roomVisible ? "Passthrough on" : "Passthrough off", 976, 55, 22, color, 197);
-        text(LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm")), 1173, 55, 36, PAPER, 134);
+        if (orbit) {
+            box(1100, 22, 140, 66, 22, palm ? MINT : SLATE);
+            text(palm ? "Palm on" : "Palm off", 1170, 55, 23, palm ? NAVY : PAPER, 120);
+            targets.add(new Target(1100, 22, 140, 66, 22, () -> 6));
+        } else text(LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm")), 1173, 55, 36, PAPER, 134);
     }
 
     private void navigation(int[] counts, int pages) {
@@ -356,16 +380,21 @@ public final class RoomActivity extends NativeActivity {
         }
     }
 
-    private void tile(Tile app, int x, int y) {
+    private void tile(Tile app, int x, int y, boolean orbit) {
         boolean system = app.shortcut >= 0;
-        box(x, y, 288, 154, 22, system ? SEA : SLATE);
-        String kind = system ? "System" : app.immersive() ? "XR" : "Panel";
-        text(kind, x + 238, y + 24, 18, system ? MINT : app.immersive() ? LILAC : SOFT, 76);
-        if (system) systemIcon(app.shortcut, x + 144, y + 58);
-        else if (app.icon != null) canvas.drawBitmap(app.icon, x + 104, y + 18, null);
+        if (orbit) {
+            box(x + 17, y + 104, 254, 40, 20, NAVY);
+        } else {
+            box(x, y, 288, 154, 22, system ? SEA : SLATE);
+            String kind = system ? "System" : app.immersive() ? "XR" : "Panel";
+            text(kind, x + 238, y + 24, 18, system ? MINT : app.immersive() ? LILAC : SOFT, 76);
+        }
+        if (system) {
+            if (!orbit) systemIcon(app.shortcut, x + 144, y + 58);
+        } else if (app.icon != null) canvas.drawBitmap(app.icon, x + 104, y + 18, null);
         else text(app.name.substring(0, app.name.offsetByCodePoints(0, 1)), x + 144, y + 58, 52, MINT, 88);
-        String title = app.shortcut == 0 ? app.name + " · Project site" : app.name;
-        text(title, x + 144, y + 124, 26, PAPER, 264);
+        String title = app.shortcut == 0 ? (orbit ? "Browser · Project" : app.name + " · Project site") : app.name;
+        text(title, x + 144, y + 124, orbit ? 24 : 26, PAPER, orbit ? 230 : 264);
         targets.add(new Target(x, y, 288, 154, 22, () -> {
             long now = SystemClock.uptimeMillis();
             if (now < nextLaunch) return 1;
@@ -377,14 +406,15 @@ public final class RoomActivity extends NativeActivity {
         }));
     }
 
-    private void footer(boolean movieVisible) {
-        text("Panels via", 116, 548, 22, SOFT, 152);
+    private void footer(boolean movieVisible, boolean orbit, boolean palm) {
+        int row = orbit ? 563 : 548;
+        text("Panels via", 116, row, 22, SOFT, 152);
         for (int i = 0; i < 2; i++) {
             boolean room = i == 1;
             int x = 201 + i * 130;
-            box(x, 521, 120, 54, 18, room == hostPanels ? MINT : SLATE);
-            text(room ? "Room" : "Quest", x + 60, 548, 22, room == hostPanels ? NAVY : PAPER, 105);
-            targets.add(new Target(x, 521, 120, 54, 18, () -> {
+            box(x, row - 27, 120, 54, 18, room == hostPanels ? MINT : SLATE);
+            text(room ? "Room" : "Quest", x + 60, row, 22, room == hostPanels ? NAVY : PAPER, 105);
+            targets.add(new Target(x, row - 27, 120, 54, 18, () -> {
                 hostPanels = room;
                 notice = null;
                 return 1;
@@ -395,28 +425,30 @@ public final class RoomActivity extends NativeActivity {
         String hint = scanning.get() ? "Finding apps…" : partial ? "Quest limited the app list."
                 : filter == 1 ? "System shortcuts and apps grouped by package name."
                 : hostPanels ? "Room can request up to two hosted panels." : "Meta controls Quest windows. Room can’t save their positions.";
-        text(expires == 0 ? hint : n.text, 855, 548, 23, expires == 0 ? SOFT : PAPER, 746);
+        if (palm) hint = "Face an open palm at the target. Hold, close, then twist.";
+        text(expires == 0 ? hint : n.text, 855, row, 23, expires == 0 ? SOFT : PAPER, 746);
 
-        box(40, 584, 440, 96, 24, MINT);
-        text(movieVisible ? "Hide Motion" : "Show Motion", 294, 632, 30, NAVY, 277);
+        int dy = orbit ? 14 : 0;
+        box(40, 584 + dy, 440, 96, 24, MINT);
+        text(movieVisible ? "Hide Motion" : "Show Motion", 294, 632 + dy, 30, NAVY, 277);
         stroke(NAVY, 4);
-        canvas.drawRoundRect(102, 614, 156, 650, 6, 6, paint);
-        line(126, 625, 136, 632); line(126, 639, 136, 632); line(126, 625, 126, 639);
+        canvas.drawRoundRect(102, 614 + dy, 156, 650 + dy, 6, 6, paint);
+        line(126, 625 + dy, 136, 632 + dy); line(126, 639 + dy, 136, 632 + dy); line(126, 625 + dy, 126, 639 + dy);
 
-        box(496, 584, 408, 96, 24, SLATE);
-        text("Recenter", 728, 632, 30, PAPER, 238);
+        box(496, 584 + dy, 408, 96, 24, SLATE);
+        text("Recenter", 728, 632 + dy, 30, PAPER, 238);
         stroke(PAPER, 4);
-        canvas.drawCircle(608, 632, 16, paint);
-        line(584, 632, 597, 632); line(619, 632, 632, 632);
-        line(608, 608, 608, 621); line(608, 643, 608, 656);
+        canvas.drawCircle(608, 632 + dy, 16, paint);
+        line(584, 632 + dy, 597, 632 + dy); line(619, 632 + dy, 632, 632 + dy);
+        line(608, 608 + dy, 608, 621 + dy); line(608, 643 + dy, 608, 656 + dy);
 
-        box(920, 584, 320, 96, 24, 0xff402a2b);
-        text("Exit Room", 1105, 632, 30, CORAL, 199);
+        box(920, 584 + dy, 320, 96, 24, 0xff402a2b);
+        text(orbit ? "Exit Orbit" : "Exit Room", 1105, 632 + dy, 30, CORAL, 199);
         stroke(CORAL, 5);
-        line(966, 620, 990, 644); line(966, 644, 990, 620);
-        targets.add(new Target(40, 584, 440, 96, 24, () -> 2));
-        targets.add(new Target(496, 584, 408, 96, 24, () -> 3));
-        targets.add(new Target(920, 584, 320, 96, 24, () -> 4));
+        line(966, 620 + dy, 990, 644 + dy); line(966, 644 + dy, 990, 620 + dy);
+        targets.add(new Target(40, 584 + dy, 440, 96, 24, () -> 2));
+        targets.add(new Target(496, 584 + dy, 408, 96, 24, () -> 3));
+        targets.add(new Target(920, 584 + dy, 320, 96, 24, () -> 4));
     }
 
     private void systemIcon(int id, int x, int y) {

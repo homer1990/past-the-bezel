@@ -12,6 +12,9 @@
 #ifdef PTB_ROOM
 #include "drivers/quest/board.hpp"
 #include "drivers/quest/passthrough.hpp"
+#ifdef PTB_ORBIT
+#include "orbit_renderer.hpp"
+#endif
 #endif
 #include "hints.hpp"
 #include <android/log.h>
@@ -58,6 +61,16 @@ struct Panel::Impl {
     detail::Extensions extensions;
     XrSpace view{};
 #ifdef PTB_ROOM
+#ifdef PTB_ORBIT
+    OrbitScene scene;
+    std::optional<detail::OrbitRenderer> orbit;
+    void flatLauncher(const std::exception& error) {
+        __android_log_print(ANDROID_LOG_WARN, "PastTheBezel", "Orbit unavailable, using Room: %s", error.what());
+        graphics.drain();
+        workspace.setOrbit(nullptr);
+        orbit.reset();
+    }
+#endif
     Workspace workspace;
     detail::Board board;
     detail::Passthrough room;
@@ -99,6 +112,9 @@ struct Panel::Impl {
     ~Impl() {
         graphics.drain();
 #ifdef PTB_ROOM
+#ifdef PTB_ORBIT
+        orbit.reset();
+#endif
         room.close();
         if (launcher) xrDestroySwapchain(launcher);
 #endif
@@ -357,6 +373,14 @@ void Panel::Impl::open(XrInstanceCreateInfo& info) {
     createSwapchain(swapchain, images);
 #ifdef XR_USE_PLATFORM_ANDROID
     openControls(system);
+#ifdef PTB_ORBIT
+    try {
+        orbit.emplace().open(binding, instance, system, session, format);
+        workspace.setOrbit(&scene);
+    } catch (const std::exception& error) {
+        flatLauncher(error);
+    }
+#endif
 #endif
 }
 
@@ -487,9 +511,26 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
         const auto* background = room.layer();
         if (background)
             layers[end.layerCount++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(background);
-        const auto pixels = board.changes(background != nullptr, workspace.mediaShown(),
-                                          workspace.following(), frame.predictedDisplayTime);
-        if (!pixels.empty()) transfer(launcher, boardImages, pixels);
+#ifdef PTB_ORBIT
+        const XrCompositionLayerProjection* projection = nullptr;
+        if (orbit) {
+            try {
+                auto pixels = board.changes(background != nullptr, workspace.mediaShown(),
+                    workspace.following(), frame.predictedDisplayTime, true, workspace.palmEnabled());
+                scene.page(board.page());
+                projection = orbit->draw(local, frame.predictedDisplayTime, workspace.board().pose(),
+                    workspace.board().width(), scene.changes(workspace.hovered()), pixels);
+            } catch (const std::exception& error) {
+                flatLauncher(error);
+            }
+        }
+        if (!orbit)
+#endif
+        {
+            auto pixels = board.changes(background != nullptr, workspace.mediaShown(),
+                                        workspace.following(), frame.predictedDisplayTime);
+            if (!pixels.empty()) transfer(launcher, boardImages, pixels);
+        }
 
         menu = quad;
         menu.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
@@ -500,7 +541,12 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
         movie.pose = workspace.media().pose();
         movie.size = {workspace.media().width(), workspace.media().height()};
         if (workspace.mediaShown() && !workspace.mediaOnTop()) add(movie);
-        add(menu);
+#ifdef PTB_ORBIT
+        if (projection)
+            layers[end.layerCount++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(projection);
+        else if (!orbit)
+#endif
+            add(menu);
         if (workspace.mediaShown() && workspace.mediaOnTop()) add(movie);
 #else
         add(quad);
@@ -526,7 +572,16 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
             strip.size = {placement.width(), placement.width() * Placement::stripHeight};
             strip.pose = placement.offset(0, placement.stripY(), 0);
             const auto handle = placement.handle();
-            const auto cursor = placement.cursor();
+            auto cursor = placement.cursor();
+            bool engaged = placement.grabbed();
+            float pointerScale = 0.035f;
+#ifdef PTB_ORBIT
+            if (const auto palm = workspace.palmPointer()) {
+                cursor = palm;
+                engaged = workspace.palmHolding();
+                pointerScale = 0.058f;
+            }
+#endif
             const std::uint32_t needed = handle || cursor ? 1u : 0u;
 #ifdef PTB_ROOM
             const bool showStrip = editing || (&placement == &workspace.media() &&
@@ -555,8 +610,8 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
             if (cursor && end.layerCount + (handle ? 1u : 0u) < maxLayers) {
                 pointer = strip;
                 pointer.pose = *cursor;
-                pointer.subImage.imageRect = {{placement.grabbed() ? 64 : 0, 192}, {64, 64}};
-                const float size = placement.width() * 0.035f;
+                pointer.subImage.imageRect = {{engaged ? 64 : 0, 192}, {64, 64}};
+                const float size = placement.width() * pointerScale;
                 pointer.size = {size, size};
                 add(pointer);
             }

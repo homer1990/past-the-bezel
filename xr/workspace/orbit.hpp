@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <vector>
+#include <openxr/openxr.h>
+
+namespace ptb {
+
+// Board coordinates in pixels, right/up/out of the display. UVs refer to
+// a 1280 by 720 atlas. A negative u selects a solid sRGB color.
+struct OrbitVertex {
+    float x, y, z, u, v, r, g, b;
+};
+void sculpture(std::vector<OrbitVertex>& out, int kind, int slot);
+
+// Keep the app action in atlas pixels separate from the 3D cursor contact.
+struct OrbitHit {
+    int x, y, slot;
+    float distance;
+    XrVector3f point;
+};
+
+class OrbitScene {
+public:
+    // Low nibble first, zero means empty, otherwise 1 + sculpture kind.
+    void page(std::uint32_t layout);
+    std::span<const OrbitVertex> changes(int hovered);
+    std::optional<OrbitHit> hit(XrVector3f origin, XrVector3f direction) const;
+private:
+    int kind(int slot) const;
+    std::uint32_t layout_ = 0;
+    int hovered_ = -2;
+    std::array<std::vector<OrbitVertex>, 8> models_;
+    std::vector<OrbitVertex> vertices_;
+};
+
+} // namespace ptb

@@ -22,6 +22,12 @@ struct Hand {
     // The rays choose points on the panel. Palm separation supplies depth and scale.
     std::optional<XrVector3f> palm;
     std::optional<XrVector3f> wrist, indexTip;
+    // Independent of the pinch ray, which may disappear when making a fist.
+    struct PalmSample {
+        XrPosef aim; // -Z points out of the palm
+        enum Shape { spread, curling, fist } shape;
+    };
+    std::optional<PalmSample> palmSample;
 };
 
 struct Input {
@@ -30,6 +36,7 @@ struct Input {
     bool toolbar = true;
 };
 
+class OrbitScene;
 class Placement {
 public:
     void update(const Input& input, float seconds);
@@ -57,8 +64,20 @@ public:
 
 private:
     friend class Workspace;
+    friend class PalmGrab;
     enum class Target { panel, center, pause, home };
-    struct Hit { float u, v, distance; Target target; };
+    struct Hit {
+        float u, v, distance;
+        Target target;
+#ifdef PTB_ORBIT
+        std::optional<XrVector3f> contact{};
+        int slot = -1;
+#endif
+    };
+#ifdef PTB_ORBIT
+    const OrbitScene* orbit_ = nullptr;
+#endif
+    std::optional<Hit> flatHit(const XrPosef& aim, bool toolbar) const;
     std::optional<Hit> hit(const XrPosef& aim, bool toolbar) const;
     void recenter(const XrPosef& head);
     void moveHands(const Input& input, bool secondPressed);

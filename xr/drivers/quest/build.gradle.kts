@@ -3,19 +3,25 @@ plugins {
     id("com.android.application") version "8.9.2"
 }
 
+val orbit = providers.gradleProperty("orbit").isPresent
+
 android {
     namespace = "io.github.homer1990.pastthebezel.room"
     compileSdk = 35
     ndkVersion = "27.2.12479018"
     defaultConfig {
-        applicationId = "io.github.homer1990.pastthebezel.room"
+        applicationId = if (orbit) "io.github.homer1990.pastthebezel.orbit" else "io.github.homer1990.pastthebezel.room"
+        manifestPlaceholders["ptbLabel"] = if (orbit) "Past the Bezel · Orbit" else "Past the Bezel · Room"
         minSdk = 32
         targetSdk = 34
-        versionCode = 10
-        versionName = "0.10"
+        versionCode = if (orbit) 11 else 10
+        versionName = if (orbit) "0.11" else "0.10"
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild {
-            cmake { arguments += "-DPTB_ROOM=ON" }
+            cmake {
+                arguments += "-DPTB_ROOM=ON"
+                arguments += if (orbit) "-DPTB_ORBIT=ON" else "-DPTB_ORBIT=OFF"
+            }
         }
     }
     sourceSets.getByName("main").assets.srcDir("../../android/src/main/assets")

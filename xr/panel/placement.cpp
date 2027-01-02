@@ -4,6 +4,9 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 #include "placement.hpp"
+#ifdef PTB_ORBIT
+#include "workspace/orbit.hpp"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -94,10 +97,34 @@ XrPosef Placement::offset(float x, float y, float z) const {
 std::optional<XrPosef> Placement::cursor() const {
     if (!point_) return {};
     if (grabbed()) return offset(0, 0, 0.002f);
+#ifdef PTB_ORBIT
+    if (point_->contact) {
+        const auto p = *point_->contact;
+        return offset(p.x, p.y, p.z + 0.002f);
+    }
+#endif
     return offset(point_->u * width_, point_->v * height(), 0.002f);
 }
 
 std::optional<Placement::Hit> Placement::hit(const XrPosef& aim, bool toolbar) const {
+#ifdef PTB_ORBIT
+    // Keep the full rectangular second-hand handles during a drag.
+    if (orbit_ && !grabbed()) {
+        const auto local = inverse(orientation_);
+        const auto delta = rotate(local, along(aim.position, position_, -1));
+        const float scale = width_ / 1280.f;
+        const auto pick = orbit_->hit(along({}, delta, 1.f / scale),
+                                      rotate(local, forward(aim.orientation)));
+        if (!pick) return {};
+        return Hit{(pick->x + .5f) / 1280 - .5f, .5f - (pick->y + .5f) / 720,
+                   pick->distance * scale, Target::panel,
+                   along({}, pick->point, scale), pick->slot};
+    }
+#endif
+    return flatHit(aim, toolbar);
+}
+
+std::optional<Placement::Hit> Placement::flatHit(const XrPosef& aim, bool toolbar) const {
     const auto sample = project(aim, position_, orientation_);
     if (!sample) return {};
     const auto [p, t] = *sample;
