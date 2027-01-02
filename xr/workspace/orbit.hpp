@@ -26,14 +26,19 @@ struct OrbitHit {
     int x, y, slot;
     float distance;
     XrVector3f point;
+    // Same ray on the station's centre plane. Use this for lateral motion
+    // across a curved miniature and its label, and point for the cursor.
+    XrVector3f reference{};
 };
 
 class OrbitScene {
 public:
     // Low nibble first, zero means empty, otherwise 1 + sculpture kind.
     void page(std::uint32_t layout);
+    std::uint32_t layout() const { return layout_; }
     std::span<const OrbitVertex> changes(int hovered);
-    std::optional<OrbitHit> hit(XrVector3f origin, XrVector3f direction) const;
+    // Only pass a previous slot for the same hand and page.
+    std::optional<OrbitHit> hit(XrVector3f origin, XrVector3f direction, int previousSlot = -1) const;
 private:
     int kind(int slot) const;
     std::uint32_t layout_ = 0;

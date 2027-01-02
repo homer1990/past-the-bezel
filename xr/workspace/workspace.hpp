@@ -58,6 +58,7 @@ public:
     GrabMode mode() const { return mode_; }
     bool palmArmed() const { return wipe_.armed() || (!confirming_ && palm_.armed()); }
     bool poked() const { return flash_ > 0; }
+    bool trackingGap() const { return palm_.uncertain(); }
     bool palmHolding() const { return palm_.holding(); }
     std::optional<XrPosef> palmPointer() const { return wipePointer_ ? wipePointer_ : palm_.pointer(); }
 #endif
@@ -70,6 +71,7 @@ private:
     std::array<Tap, 2> taps_{};
     void buttonsOnly(Input& in);
     PalmGrab palm_;
+    PointingFilter pointing_;
     AimAlignment alignment_;
     Wipe wipe_;
     bool wipeMedia_ = false, confirming_ = false;
@@ -91,6 +93,7 @@ private:
     std::optional<XrPosef> watch_;
     std::optional<XrVector3f> reference_;
 
+    void clearGestures();
     void command(Command action, const Input& in);
     void arrange(const XrPosef& head);
     bool recall(const Input& input);

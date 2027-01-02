@@ -70,6 +70,12 @@ struct Panel::Impl {
 #ifdef PTB_ROOM
 #ifdef PTB_ORBIT
     OrbitScene scene;
+    // Aggregate counters help distinguish skipped display intervals from
+    // loss of tracking. No hand coordinates or application names are logged.
+    struct InputStats {
+        XrTime first{}, last{};
+        unsigned frames{}, skipped{}, point{}, hover{}, hold{}, gaps{};
+    } stats;
     std::vector<OrbitVertex> handMask;
     bool needHints = true, singleHandHints = false;
     std::optional<detail::OrbitRenderer> orbit;
@@ -92,6 +98,9 @@ struct Panel::Impl {
     Placement placement;
 #endif
     void cancelInput() {
+#ifdef PTB_ORBIT
+        stats = {};
+#endif
         if (hands) hands->cancel();
 #ifdef PTB_ROOM
         workspace.cancel();
@@ -288,7 +297,19 @@ void Panel::Impl::readControls(const XrFrameState& frame) {
             if (view) input->head = detail::locateTracked(view, local, time);
             if (hands) hands->read(*input, local, time);
             input->toolbar = hints && hintImages.empty();
-            const float dt = static_cast<float>(frame.predictedDisplayPeriod) * 1e-9f;
+            auto period = frame.predictedDisplayPeriod;
+#ifdef PTB_ORBIT
+            if (orbit) {
+                if (!stats.first) stats.first = time;
+                if (stats.last && time > stats.last) {
+                    const auto elapsed = time - stats.last;
+                    stats.skipped += elapsed > period + period/2;
+                    period = elapsed;
+                }
+                stats.last = time;
+            }
+#endif
+            const float dt = static_cast<float>(period) * 1e-9f;
 #ifdef PTB_ROOM
             // Reserve room image, both windows and one pointer before offering a strip.
             const auto used = 1u + (workspace.mediaShown() ? 1u : 0u) + (room.layer() ? 1u : 0u);
@@ -296,6 +317,23 @@ void Panel::Impl::readControls(const XrFrameState& frame) {
             if (!input->toolbar || maxLayers < used + (workspace.mediaShown() ? 3u : 2u)) input->hands[0].wrist.reset();
             input->toolbar = input->toolbar && maxLayers >= (room.layer() ? 5u : 4u);
             workspace.update(*input, dt, board);
+#ifdef PTB_ORBIT
+            if (orbit) {
+                ++stats.frames;
+                stats.point += std::any_of(input->hands.begin(), input->hands.end(), [](const Hand& h) {
+                    return h.palmSample && h.palmSample->shape == Hand::PalmSample::point;
+                });
+                stats.hover += workspace.hovered() >= 0;
+                stats.hold += workspace.palmHolding();
+                stats.gaps += workspace.trackingGap();
+                if (time - stats.first >= 5'000'000'000) {
+                    __android_log_print(ANDROID_LOG_INFO, "PastTheBezel",
+                        "Reach frames=%u longIntervals=%u pointing=%u onModel=%u holding=%u frozen=%u",
+                        stats.frames,stats.skipped,stats.point,stats.hover,stats.hold,stats.gaps);
+                    stats = {time,time};
+                }
+            }
+#endif
 #else
             placement.update(*input, dt);
 #endif

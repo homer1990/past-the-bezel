@@ -32,7 +32,7 @@ The Quest 3 tester confirmed that Trio’s windows appeared and could be moved. 
 
 ## Orbit and Room
 
-**Orbit Reach 0.13** is a Quest test build. The launcher contains eight 3D objects between two control bars. **Show Motion** adds a second window with an offline test clip. Follow starts off. The video, controls and launcher share depth testing in the stereo renderer.
+**Orbit Reach 0.14** is a Quest test build. The launcher contains eight 3D objects between two control bars. **Show Motion** adds a second window with an offline test clip. Follow starts off. The video, controls and launcher share depth testing in the stereo renderer.
 
 ![Orbit with sculpted shortcuts and the Files pedestal highlighted](../docs/quest-orbit.png)
 
@@ -45,10 +45,24 @@ Sign in to GitHub and download the `ptb-quest-orbit` artifact from the latest su
 ```sh
 sha256sum -c ptb-quest-orbit.apk.sha256 &&
 adb install ptb-quest-orbit.apk &&
-adb shell am start -n io.github.homer1990.pastthebezel.reach/io.github.homer1990.pastthebezel.room.RoomActivity
+adb shell am start -n io.github.homer1990.pastthebezel.reach14/io.github.homer1990.pastthebezel.room.RoomActivity
 ```
 
-Open **Past the Bezel · Orbit Reach** in **Unknown Sources**. It installs alongside [Orbit 0.11](https://github.com/homer1990/past-the-bezel/actions/runs/53234089324) and [Room 0.10](https://github.com/homer1990/past-the-bezel/actions/runs/53234089259). If the header says Room and shows a clock, the 3D renderer fell back. Check `adb logcat -d -s PastTheBezel | grep "Orbit unavailable"`.
+Open **Past the Bezel · Orbit Reach 0.14** in **Unknown Sources**. It installs alongside [Orbit Reach 0.13](https://github.com/homer1990/past-the-bezel/actions/runs/53249512642), [Orbit 0.11](https://github.com/homer1990/past-the-bezel/actions/runs/53234089324) and [Room 0.10](https://github.com/homer1990/past-the-bezel/actions/runs/53234089259). If the header says Room and shows a clock, the 3D renderer fell back. Check `adb logcat -d -s PastTheBezel | grep "Orbit unavailable"`.
+
+### Check pointing stability
+
+Aim near the edge of a model, move slowly down onto its name, then point at the neighboring model. The same base should stay lit on the model and label. A small margin keeps a selected model highlighted through a slight miss. A direct hit on another object always wins. Then open Motion and sweep from its picture to the launcher. Make a fist after the ring grows to grab the new window.
+
+The cursor follows the actual 3D surface. Orbit measures side-to-side pointing motion on a plane through each model in the launcher's coordinates. It smooths small changes in finger direction while keeping the fingertip and wrist positions for a poke unfiltered. A short gap in essential joint data freezes the previous pointer or grip for up to 80 ms. A tracking gap cannot start a press or grab.
+
+To check a stutter, keep pointing for at least five seconds and then run the following command.
+
+```sh
+adb logcat -d -s PastTheBezel | grep 'Reach frames=' | tail -5
+```
+
+Each line counts frames in a five-second interval. `longIntervals` counts gaps over 1.5 predicted display periods. `pointing` counts frames with a recognized pointing hand, `onModel` records frames with a model highlighted, `holding` counts active fist grabs and `frozen` counts frames held during brief tracking gaps. These counters contain no hand coordinates or app names. They do not measure display latency.
 
 ### Hand controls
 
@@ -233,6 +247,20 @@ Launch the app from Home to put it beside your other windows. Use the system bar
 Select **Open in 3D** to leave the Home window and start a fresh OpenXR session. The panel, buttons and pointer now share a single 3D pose. A mint ring marks a hit. During a grab the marker turns coral and shows the panel center. Grab the video with either hand or a controller. Release to leave the panel in place.
 
 Release the panel, then aim at **Center**, **Pause** / **Resume** or **Home** below the panel and pinch or squeeze the side grip to select it. **Home** closes the decoder and OpenXR session, then asks Horizon OS to reopen the Home window. The two players keep separate states. A 3D pose lasts for one session.
+
+### Check pointing stability
+
+Aim near the edge of a model, move slowly down onto its name, then point at the neighboring model. The same base should stay lit on the model and label. A small margin keeps a selected model highlighted through a slight miss. A direct hit on another object always wins. Then open Motion and sweep from its picture to the launcher. Make a fist after the ring grows to grab the new window.
+
+The cursor follows the actual 3D surface. Orbit measures side-to-side pointing motion on a plane through each model in the launcher's coordinates. It smooths small changes in finger direction while keeping the fingertip and wrist positions for a poke unfiltered. A short gap in essential joint data freezes the previous pointer or grip for up to 80 ms. A tracking gap cannot start a press or grab.
+
+To check a stutter, keep pointing for at least five seconds and then run the following command.
+
+```sh
+adb logcat -d -s PastTheBezel | grep 'Reach frames=' | tail -5
+```
+
+Each line counts frames in a five-second interval. `longIntervals` counts gaps over 1.5 predicted display periods. `pointing` counts frames with a recognized pointing hand, `onModel` records frames with a model highlighted, `holding` counts active fist grabs and `frozen` counts frames held during brief tracking gaps. These counters contain no hand coordinates or app names. They do not measure display latency.
 
 ### Hand controls
 

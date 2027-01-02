@@ -22,10 +22,17 @@ int pixel(float fraction, int extent) {
 
 void Workspace::cancel() {
 #ifdef PTB_ORBIT
-    palm_.cancel();
-    clearWipe();
     confirming_ = false;
     alignment_.cancel();
+#endif
+    clearGestures();
+}
+
+void Workspace::clearGestures() {
+#ifdef PTB_ORBIT
+    palm_.cancel();
+    pointing_ = {};
+    clearWipe();
     poke_.cancel();
     flash_ = 0;
     taps_ = {};
@@ -47,15 +54,7 @@ void Workspace::setMediaShown(bool shown) {
 }
 
 void Workspace::arrange(const XrPosef& head) {
-#ifdef PTB_ORBIT
-    palm_.cancel();
-    clearWipe();
-    confirming_ = false;
-    alignment_.cancel();
-    poke_.cancel();
-    flash_ = 0;
-    taps_ = {};
-#endif
+    cancel();
     board_.recenter(head);
     board_.width_ = 1.25f;
     media_.recenter(head);
@@ -275,7 +274,7 @@ void Workspace::point(const Input& in, float dt, Launcher& launcher) {
     // All distances are measured at the hand. A far button takes the same
     // short forward stroke as a near one. Only the captured ray may press.
     const int hand = palm_.owner();
-    if (mode_ != GrabMode::reach || hand < 0 || !palm_.pointer() || palm_.holding()) {
+    if (mode_ != GrabMode::reach || hand < 0 || !palm_.pointer() || palm_.holding() || palm_.uncertain()) {
         poke_.cancel();
         return;
     }
@@ -285,17 +284,18 @@ void Workspace::point(const Input& in, float dt, Launcher& launcher) {
         return;
     }
     auto& surface = mediaActive_ ? media_ : board_;
-    auto hit = surface.hit(sample->aim, mediaActive_ && in.toolbar);
+    const auto& hit = surface.point_;
     if (!hit || (mediaActive_ && hit->target == Placement::Target::panel)) {
         poke_.cancel();
         return;
     }
-    surface.optical_ = true;
-    surface.point_ = hit; // Highlight the same model that receives the poke.
     const int target = mediaActive_ ? 10 + static_cast<int>(hit->target) : hit->slot;
     if (target != pokeTarget_) poke_.cancel();
     pokeTarget_ = target;
-    if (!poke_.update(hand, sample->aim, sample->grip.position, palm_.pointer()->position, dt)) return;
+    const XrVector3f reference = hit->contact ? hit->reference :
+        XrVector3f{hit->u*surface.width(), hit->v*surface.height(), 0};
+    if (!poke_.update(hand, sample->aim, sample->grip.position, palm_.pointer()->position,
+                      dt, reference)) return;
     board_.preferred_ = media_.preferred_ = hand;
     flash_ = .105f;
     if (!mediaActive_) {
@@ -315,6 +315,11 @@ void Workspace::point(const Input& in, float dt, Launcher& launcher) {
 
 void Workspace::update(Input in, float dt, Launcher& launcher) {
     if (exiting_) return;
+#ifdef PTB_ORBIT
+    // A long rendering stall must not complete an old poke or close a
+    // prompt that was just drawn, for example during an atlas upload.
+    if (dt > .08f) clearGestures();
+#endif
     dt = std::clamp(dt, 0.f, 0.05f);
     if (!initialized_ && in.head) arrange(*in.head);
 #ifdef PTB_ORBIT
@@ -331,6 +336,7 @@ void Workspace::update(Input in, float dt, Launcher& launcher) {
                 h.palmSample.reset();
         }
     }
+    if (mode_ == GrabMode::reach) pointing_.update(in, dt);
     if (mode_ != GrabMode::pinch) buttonsOnly(in);
     if (mode_ != GrabMode::pinch && !board_.grabbed() && !media_.grabbed() &&
         palm_.update(in, dt, board_, mediaShown_ && !confirming_ ? &media_ : nullptr, mediaFront_, mode_ == GrabMode::palm)) {

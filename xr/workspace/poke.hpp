@@ -8,6 +8,7 @@
 #include <openxr/openxr.h>
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 namespace ptb {
 
@@ -22,7 +23,8 @@ class Poke {
 public:
     void cancel() { *this = {}; }
 
-    bool update(int hand, XrPosef aim, Vec wrist, Vec contact, float dt) {
+    bool update(int hand, XrPosef aim, Vec wrist, Vec contact, float dt,
+                std::optional<Vec> localReference = {}) {
         const auto tip = aim.position;
         const auto q = aim.orientation;
         const Vec ray{-2*(q.x*q.z + q.w*q.y), -2*(q.y*q.z - q.w*q.x), 2*(q.x*q.x + q.y*q.y)-1};
@@ -35,11 +37,14 @@ public:
             cancel();
             return false;
         }
+        // Compare aim on a fixed plane in the window, not the changing
+        // depth of a curved surface. Travel still comes from real joints.
+        const Vec reference = localReference.value_or(contact);
         auto anchor = [&] {
             hand_ = hand;
             tip_ = tip;
             wrist_ = wrist;
-            contact_ = contact;
+            contact_ = reference;
             axis_ = ray;
             elapsed_ = 0;
         };
@@ -70,7 +75,7 @@ public:
         // A little angular jitter spans more of a distant window. The
         // physical stroke and sideways tolerance stay in hand space.
         const float drift = .018f + std::min(.15f, .04f*range);
-        if (dot(ray,axis_) < .995f || length(delta(contact,contact_)) > drift ||
+        if (dot(ray,axis_) < .995f || length(delta(reference,contact_)) > drift ||
             sideways(finger,f) || sideways(arm,w) || std::abs(f-w) > .014f ||
             std::max(f,w) > .095f) {
             cancel();

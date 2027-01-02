@@ -106,7 +106,8 @@ std::optional<XrPosef> Placement::cursor() const {
     return offset(point_->u * width_, point_->v * height(), 0.002f);
 }
 
-std::optional<Placement::Hit> Placement::hit(const XrPosef& aim, bool toolbar) const {
+std::optional<Placement::Hit> Placement::hit(const XrPosef& aim, bool toolbar,
+                                              [[maybe_unused]] int previousSlot) const {
 #ifdef PTB_ORBIT
     // Keep the full rectangular second-hand handles during a drag.
     if (orbit_ && !grabbed()) {
@@ -114,11 +115,11 @@ std::optional<Placement::Hit> Placement::hit(const XrPosef& aim, bool toolbar) c
         const auto delta = rotate(local, along(aim.position, position_, -1));
         const float scale = width_ / 1280.f;
         const auto pick = orbit_->hit(along({}, delta, 1.f / scale),
-                                      rotate(local, forward(aim.orientation)));
+                                      rotate(local, forward(aim.orientation)), previousSlot);
         if (!pick) return {};
         return Hit{(pick->x + .5f) / 1280 - .5f, .5f - (pick->y + .5f) / 720,
                    pick->distance * scale, Target::panel,
-                   along({}, pick->point, scale), pick->slot};
+                   along({}, pick->point, scale), pick->slot, along({}, pick->reference, scale)};
     }
 #endif
     return flatHit(aim, toolbar);

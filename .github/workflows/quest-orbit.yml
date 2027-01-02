@@ -46,7 +46,7 @@ jobs:
           tools="$ANDROID_HOME/build-tools/35.0.0"
           "$tools/apksigner" verify --verbose "$apk"
           "$tools/aapt" dump badging "$apk" > ../badging.txt
-          grep -F "package: name='io.github.homer1990.pastthebezel.reach'" ../badging.txt
+          grep -F "package: name='io.github.homer1990.pastthebezel.reach14'" ../badging.txt
           grep -F "launchable-activity: name='io.github.homer1990.pastthebezel.room.RoomActivity'" ../badging.txt
           "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > ../manifest.txt
           grep -F 'com.oculus.intent.category.2D' ../manifest.txt

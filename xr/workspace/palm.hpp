@@ -6,6 +6,7 @@
 #pragma once
 
 #include "panel/placement.hpp"
+#include <cstdint>
 
 namespace ptb {
 
@@ -16,12 +17,22 @@ std::optional<Hand::PalmSample> samplePalm(XrVector3f wrist,
 std::optional<Hand::PalmSample> sampleLegacyPalm(XrPosef palm, XrVector3f wrist,
     const std::array<XrVector3f, 4>& knuckles, const FingerTips& tips);
 
+// Filter the pointing direction only. Wrist and fingertip translations
+// stay on the original samples for fast taps and immediate release.
+class PointingFilter {
+public:
+    void update(Input& in, float dt);
+private:
+    std::array<std::optional<XrVector3f>, 2> previous_{};
+};
+
 class PalmGrab {
 public:
     // True reserves this frame, including release, from ordinary pinch actions.
     bool update(const Input& in, float dt, Placement& board, Placement* media, bool mediaFront,
                 bool legacy = false);
     void cancel() { *this = {}; }
+    bool uncertain() const { return gap_ > 0; }
     int owner() const { return owner_; }
     bool mediaActive() const { return media_; }
     bool holding() const { return holding_; }
@@ -32,7 +43,9 @@ private:
     static constexpr float dwell = .12f;
     int owner_ = -1;
     bool media_ = false, holding_ = false, legacy_ = false;
-    float dwell_ = 0, transition_ = 0;
+    float dwell_ = 0, transition_ = 0, gap_ = 0;
+    int slot_ = -1;
+    std::uint32_t layout_ = 0;
     XrPosef handStart_{}, panelStart_{};
     XrQuaternionf align_{};
     std::optional<XrPosef> pointer_;

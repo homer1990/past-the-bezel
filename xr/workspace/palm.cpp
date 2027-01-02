@@ -5,6 +5,7 @@
 
 #include "palm.hpp"
 #include "alignment.hpp"
+#include "orbit.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -125,6 +126,30 @@ std::optional<Sample> sampleLegacyPalm(XrPosef palm, Vec wrist,
                   known < 3 ? Sample::obscured : Sample::curling, palm, palm};
 }
 
+void PointingFilter::update(Input& input, float dt) {
+    for (int i=0; i<2; ++i) {
+        auto& sample = input.hands[i].palmSample;
+        auto& last = previous_[i];
+        if (!sample || sample->shape != Sample::point || dt <= 0 || dt > .05f) {
+            last.reset();
+            continue;
+        }
+        auto& q = sample->aim.orientation;
+        const auto d = rotate(q, forward);
+        if (!last) {
+            last = d;
+            continue;
+        }
+        // At long range, even tiny aiming noise spans a large part of
+        // an icon. Follow deliberate turns immediately and settle at rest.
+        const Vec delta = subtract(d, *last);
+        const float turn = std::clamp((length(delta)-.035f)/.10f, 0.f, 1.f);
+        const float weight = 1.f - (1.f-turn)*std::exp(-dt/.045f);
+        last = unit({last->x+weight*delta.x, last->y+weight*delta.y, last->z+weight*delta.z});
+        q = align(forward, *last);
+    }
+}
+
 bool PalmGrab::update(const Input& in, float dt, Placement& board, Placement* media,
                       bool mediaFront, bool legacy) {
     dt = std::clamp(dt, 0.f, .05f);
@@ -132,72 +157,97 @@ bool PalmGrab::update(const Input& in, float dt, Placement& board, Placement* me
     auto sampleFor = [legacy](const Hand& hand) -> const std::optional<Sample>& {
         return legacy ? hand.legacyPalm : hand.palmSample;
     };
-    auto contact = [&](Placement& target, const XrPosef& aim) {
-        auto hit = target.hit(aim, &target == media && in.toolbar && !legacy);
-        // Keep the open space between launcher objects available to grab.
-        if (!hit) hit = target.flatHit(aim, false);
-        return hit;
+    auto clear = [&] {
+        board.cancelGrab();
+        if (media) media->cancelGrab();
     };
-    auto preview = [&](int i) {
-        const auto& hand = in.hands[i];
-        const auto& sample = sampleFor(hand);
-        if (!sample || sample->shape != ready || hand.center || hand.grip.value_or(0) > .35f)
-            return false;
-        const auto onBoard = contact(board, sample->aim);
-        const auto onMedia = media ? contact(*media, sample->aim) : std::nullopt;
-        if (!onBoard && !onMedia) return false;
-        media_ = onMedia && (!onBoard || onMedia->distance < onBoard->distance ||
-                            (onMedia->distance == onBoard->distance && mediaFront));
-        owner_ = i;
+    auto release = [&] {
+        clear();
+        cancel();
+        return true;
+    };
+    // Missing optical data can freeze the last visual contact briefly.
+    // Never use it to start or advance a gesture. Explicit cancellation,
+    // a system gesture or a lost head pose still clears the hand immediately.
+    const auto layout = board.orbit_ ? board.orbit_->layout() : 0u;
+    if (owner_ >= 0) {
+        const auto& h = in.hands[owner_];
+        const auto& s = sampleFor(h);
+        if (!in.head || (media_ && !media) || legacy_ != legacy) return release();
+        if (!holding_ && !media_ && layout != layout_) return release();
+        if (h.trackingGap && (!s || (!holding_ && s->shape == Sample::obscured))) {
+            gap_ += dt;
+            if (gap_ > .08f) return release();
+            return true;
+        }
+        if (!s) return release();
+        if (gap_ > 0) {
+            // Resume motion at the frozen pose. Avoid applying travel
+            // from the missing frames or grabbing with an unseen fist.
+            if (holding_) {
+                handStart_ = s->grip;
+                panelStart_ = (media_ ? *media : board).pose();
+            } else if (s->shape != ready) return release();
+            gap_ = 0;
+        }
+    }
+
+    auto preview = [&](int id) {
+        const auto& h = in.hands[id];
+        const auto& s = sampleFor(h);
+        if (!s || s->shape != ready || h.center || h.grip.value_or(0) > .35f) return false;
+        const int last = owner_ == id && layout == layout_ ? slot_ : -1;
+        const auto onMedia = media ? media->hit(s->aim, in.toolbar && !legacy) : std::nullopt;
+        const auto onBoard = board.hit(s->aim, false, onMedia ? -1 : last);
+        // A visible surface wins over empty space between the models.
+        const bool movie = onMedia && (!onBoard || onMedia->distance < onBoard->distance ||
+                                      (onMedia->distance == onBoard->distance && mediaFront));
+        const auto& hit = movie ? onMedia : onBoard;
+        const auto contact = hit ? hit : board.flatHit(s->aim, false);
+        if (!contact) return false;
+        clear();
+        if (owner_ != id || media_ != movie || layout_ != layout) dwell_ = 0;
+        owner_ = id;
+        media_ = movie;
         legacy_ = legacy;
-        dwell_ = transition_ = 0;
+        transition_ = 0;
+        layout_ = layout;
+        slot_ = hit ? hit->slot : -1;
+        if (contact->target == Placement::Target::panel) dwell_ += dt;
+        else dwell_ = 0;
+        // This is the only pick for this frame. Hover, cursor and poke
+        // share its exact 3D contact and window-relative reference.
+        auto& target = movie ? *media : board;
+        target.point_ = hit;
+        target.optical_ = true;
+        const auto o = s->aim.position;
+        const auto d = rotate(s->aim.orientation, forward);
+        const float t = std::max(0.f, contact->distance-.003f);
+        pointer_ = XrPosef{target.pose().orientation, {o.x+t*d.x, o.y+t*d.y, o.z+t*d.z}};
         return true;
     };
     const int preferred = board.preferred_;
     if (owner_ < 0) {
         if (!in.head || board.grabbed() || (media && media->grabbed())) return false;
-        if (!preview(preferred) && !preview(1-preferred)) return false;
-    } else if (!holding_ && owner_ != preferred && legacy_ == legacy) {
-        // A temporary hover on the other hand must not steal the cursor.
-        // Never switch hands during closure or transfer accumulated dwell.
-        const auto& current = sampleFor(in.hands[owner_]);
-        if (current && current->shape == ready) preview(preferred);
+        return preview(preferred) || preview(1-preferred);
     }
-
-    // Closing a hand can look like several simultaneous pinches. Require
-    // fresh neutral samples on both panels before accepting clicks again.
-    board.cancelGrab();
-    if (media) media->cancelGrab();
     const auto& sample = sampleFor(in.hands[owner_]);
-    if (!sample || !in.head || (media_ && !media) || legacy_ != legacy) {
-        cancel();
+    if (!holding_ && sample->shape == ready) {
+        // Re-evaluate the closest surface until closure begins. Hand
+        // preference only changes on an actual action.
+        if (owner_ != preferred && preview(preferred)) return true;
+        if (preview(owner_)) return true;
+        clear();
+        transition_ += dt;
+        pointer_.reset();
+        slot_ = -1;
+        if (!armed() || transition_ > .25f) cancel();
         return true;
     }
+    clear();
     auto& target = media_ ? *media : board;
     const auto& hand = sample->grip;
     if (!holding_) {
-        if (sample->shape == ready) {
-            const auto hit = contact(target, sample->aim);
-            if (!hit) {
-                // The ray can leave the panel before the index is bent
-                // enough to register a curl. Give a quick close a chance.
-                transition_ += dt;
-                pointer_.reset();
-                if (!armed() || transition_ > .25f) cancel();
-                return true;
-            }
-            transition_ = 0;
-            if (hit->target == Placement::Target::panel) dwell_ += dt;
-            else dwell_ = 0; // A toolbar accepts pokes but cannot start a grab.
-            // Recompute from this frame's absolute ray. A fixed lift along
-            // the panel normal shifts an oblique pointer off its aim line.
-            const auto o = sample->aim.position;
-            const auto d = rotate(sample->aim.orientation, forward);
-            const float distance = std::max(0.f, hit->distance - .003f);
-            pointer_ = XrPosef{target.pose().orientation,
-                {o.x + distance*d.x, o.y + distance*d.y, o.z + distance*d.z}};
-            return true;
-        }
         // Latch the last pointed target. A finger curling into a fist
         // inevitably points away from it, sometimes through another panel.
         transition_ += dt;

@@ -114,41 +114,58 @@ std::span<const OrbitVertex> OrbitScene::changes(int hovered) {
     return vertices_;
 }
 
-std::optional<OrbitHit> OrbitScene::hit(Vec eye, Vec d) const {
-    if (eye.z <= 0 || d.z >= -.001f) return {};
+std::optional<OrbitHit> OrbitScene::hit(Vec eye, Vec d, int previousSlot) const {
+    if (!(eye.z > 0 && d.z < -.001f)) return {};
     std::optional<OrbitHit> best;
-    auto test = [&](float t, int x, int y, int slot) {
-        if (t <= 0 || (best && best->distance <= t)) return;
-        best = OrbitHit{x,y,slot,t,{eye.x+t*d.x,eye.y+t*d.y,eye.z+t*d.z}};
+    auto at = [&](float t) -> Vec {
+        return {eye.x+t*d.x,eye.y+t*d.y,eye.z+t*d.z};
     };
     const float t = -eye.z/d.z;
-    const float x = 640 + eye.x + t*d.x, y = 360 - eye.y - t*d.y;
+    const auto flat = at(t);
+    const float x = 640 + flat.x, y = 360 - flat.y;
     if (layout_ == exitPrompt) {
         if (x>=256 && x<1024 && y>=200 && y<520)
-            test(t,static_cast<int>(x),static_cast<int>(y),-1);
+            best = OrbitHit{static_cast<int>(x),static_cast<int>(y),-1,t,flat,flat};
         return best;
     }
     if (x>=8 && x<1272 && ((y>=4 && y<187) || (y>=527 && y<712)))
-        test(t,static_cast<int>(x),static_cast<int>(y),-1);
-    for (int i = 0; i < 8; ++i) {
-        if (kind(i)<0) continue;
+        best = OrbitHit{static_cast<int>(x),static_cast<int>(y),-1,t,flat,flat};
+    auto stationHit = [&](int i, float margin) {
+        if (kind(i)<0) return;
         const auto f = station(i);
         const auto p = f.local({eye.x-f.center.x, eye.y-f.center.y, eye.z-f.center.z});
         const auto v = f.local(d);
-        auto pick = [&](float depth) { test(depth,184+i%4*304,246+i/4*170,i); };
+        auto pick = [&](float depth) {
+            if (!(depth > 0) || (best && best->distance <= depth)) return;
+            // A grazing ray may touch a model without ever crossing the
+            // centre plane in front of the hand. Project normally in that case.
+            const float plane = std::abs(v.z) > .001f ? -p.z/v.z : -1;
+            const float r = plane > 0 ? plane : depth;
+            const auto reference = f.point({p.x+r*v.x,p.y+r*v.y,0});
+            best = OrbitHit{184+i%4*304,246+i/4*170,i,depth,at(depth),reference};
+        };
         // One forgiving ellipsoid per miniature, plus the nameplate. Empty
         // space between stations remains transparent to both eyes and hands.
-        const Vec a{p.x/80,p.y/62,p.z/58}, b{v.x/80,v.y/62,v.z/58};
+        auto scale = [margin](Vec q) -> Vec {
+            return {q.x/(80+margin),q.y/(62+margin),q.z/(58+margin)};
+        };
+        const Vec a = scale(p), b = scale(v);
         const float A = b.x*b.x+b.y*b.y+b.z*b.z;
         const float B = a.x*b.x+a.y*b.y+a.z*b.z;
         const float C = a.x*a.x+a.y*a.y+a.z*a.z-1;
         const float disc = B*B-A*C;
-        if (disc>=0) pick((-B-std::sqrt(disc))/A);
-        if (v.z >= -.001f) continue;
-        float label = (labelZ-p.z)/v.z;
-        if (std::abs(p.x+label*v.x) < labelWidth*.5f &&
-            std::abs(p.y+label*v.y-labelY) < labelHeight*.5f) pick(label);
-    }
+        // In the release margin keep tangent depth, so leaving the rounded
+        // edge doesn't abruptly pull the cursor onto a larger front surface.
+        if (disc>=0) pick(margin ? -B/A : (-B-std::sqrt(disc))/A);
+        if (v.z >= -.001f) return;
+        const float label = (labelZ-p.z)/v.z;
+        if (std::abs(p.x+label*v.x) < labelWidth*.5f+margin &&
+            std::abs(p.y+label*v.y-labelY) < labelHeight*.5f+margin) pick(label);
+    };
+    for (int i=0; i<8; ++i) stationHit(i,0);
+    // A real contact anywhere on the page always wins, even if it is
+    // farther away than the release margin around the previous station.
+    if (!best && previousSlot >= 0 && previousSlot < 8) stationHit(previousSlot,14);
     return best;
 }
 } // namespace ptb
