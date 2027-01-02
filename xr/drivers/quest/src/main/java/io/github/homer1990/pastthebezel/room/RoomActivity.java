@@ -1,0 +1,483 @@
+// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+package io.github.homer1990.pastthebezel.room;
+
+import android.app.NativeActivity;
+import android.app.PendingIntent;
+import android.content.ComponentName;
+import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.PorterDuff;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.os.SystemClock;
+import android.text.TextPaint;
+import android.text.TextUtils;
+
+import java.nio.ByteBuffer;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.IntSupplier;
+
+/** Immersive launcher. Only the OpenXR thread paints the board and selects its tiles. */
+public final class RoomActivity extends NativeActivity {
+    private static final String VR = "com.oculus.intent.category.VR";
+    private static final String HMD = "org.khronos.openxr.intent.category.IMMERSIVE_HMD";
+    // Prefer the immersive launch path when one component advertises several categories.
+    private static final String[] CATEGORIES = {VR, HMD, Intent.CATEGORY_LAUNCHER,
+            "com.oculus.intent.category.2D", "com.oculus.intent.category.VR_HOME_LAUNCHER",
+            "com.oculus.intent.category.OVERLAY_LAUNCHER", Intent.CATEGORY_LEANBACK_LAUNCHER};
+    private static final int PAGE_SIZE = 8, ICON = 80;
+    private static final String[] FILTERS = {"All apps", "Meta", "Panels", "XR"};
+
+    private record Tile(String name, int shortcut, ComponentName component, String category, Bitmap icon) {
+        boolean immersive() { return VR.equals(category) || HMD.equals(category); }
+        boolean matches(int tab) {
+            if (tab == 0) return true;
+            if (shortcut >= 0) return tab == 1;
+            if (tab != 1) return immersive() == (tab == 3);
+            // A navigation aid only. Package names do not authenticate the publisher.
+            String pkg = component.getPackageName();
+            return pkg.startsWith("com.oculus.") || pkg.startsWith("com.meta.")
+                    || pkg.startsWith("com.facebook.") || pkg.startsWith("com.instagram.")
+                    || pkg.equals("com.whatsapp");
+        }
+    }
+
+    private static List<Tile> shortcuts() {
+        List<Tile> result = new ArrayList<>();
+        String[] names = SystemLinks.names();
+        for (int i = 0; i < names.length; ++i) result.add(new Tile(names[i], i, null, null, null));
+        return result;
+    }
+
+    private final ExecutorService scanner = Executors.newSingleThreadExecutor();
+    private final AtomicBoolean scanning = new AtomicBoolean();
+    private final AtomicBoolean dirty = new AtomicBoolean(true);
+    private volatile List<Tile> catalog = shortcuts();
+    private volatile boolean partial, resumed;
+    private volatile int panelCount;
+    private HostedPanels hosted; // Android UI thread only
+    private int serial;
+    private record Notice(String text, long until) {}
+    private volatile Notice notice;
+
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+        if (scanning.compareAndSet(false, true)) scanner.execute(this::scan);
+    }
+
+    @Override protected void onPause() {
+        resumed = false;
+        super.onPause();
+    }
+
+    @Override protected void onDestroy() {
+        scanner.shutdownNow();
+        if (hosted != null) closePanels();
+        super.onDestroy();
+    }
+
+    // Package queries and icon loading can block. Publish only complete, sorted snapshots.
+    @SuppressWarnings("deprecation")
+    private void scan() {
+        try {
+            PackageManager pm = getPackageManager();
+            List<Tile> apps = new ArrayList<>();
+            HashSet<ComponentName> seen = new HashSet<>();
+            boolean failed = false;
+            for (String category : CATEGORIES) {
+                Intent query = new Intent(Intent.ACTION_MAIN).addCategory(category);
+                List<ResolveInfo> matches;
+                try {
+                    matches = pm.queryIntentActivities(query, 0);
+                } catch (RuntimeException denied) {
+                    failed = true;
+                    continue;
+                }
+                for (ResolveInfo match : matches) {
+                    if (Thread.currentThread().isInterrupted()) return;
+                    ActivityInfo info = match.activityInfo;
+                    if (info == null || !info.exported || !info.enabled || getPackageName().equals(info.packageName))
+                        continue;
+                    ComponentName key = new ComponentName(info.packageName, info.name);
+                    if (!seen.add(key)) continue;
+                    String name = info.packageName;
+                    Bitmap icon = null;
+                    try {
+                        CharSequence label = match.loadLabel(pm);
+                        if (!TextUtils.isEmpty(label)) name = label.toString().replace('\n', ' ').trim();
+                        Drawable image = match.loadIcon(pm);
+                        if (image != null) {
+                            Bitmap tile = Bitmap.createBitmap(ICON, ICON, Bitmap.Config.ARGB_8888);
+                            tile.setDensity(Bitmap.DENSITY_NONE);
+                            image.setBounds(0, 0, ICON, ICON);
+                            image.draw(new Canvas(tile));
+                            icon = tile;
+                        }
+                    } catch (RuntimeException unavailable) {
+                        // A broken icon or an app being updated should not hide the rest of the catalog.
+                    }
+                    apps.add(new Tile(name.isEmpty() ? info.packageName : name, -1, key, category, icon));
+                }
+            }
+            apps.sort(Comparator.comparing(Tile::name, String.CASE_INSENSITIVE_ORDER));
+            List<Tile> next = shortcuts();
+            next.addAll(apps);
+            partial = failed;
+            catalog = next;
+        } finally {
+            scanning.set(false);
+            dirty.set(true);
+        }
+    }
+
+    private void notifyBoard(String text) {
+        notice = new Notice(text, SystemClock.uptimeMillis() + 5500);
+        dirty.set(true);
+    }
+
+    private void syncCount() {
+        int count = hosted.count();
+        if (count != panelCount) {
+            panelCount = count;
+            dirty.set(true);
+        }
+    }
+
+    private void closePanels() {
+        try {
+            hosted.closeAll();
+            syncCount();
+            if (panelCount > 0) notifyBoard("Some panels are still open. Try Close again.");
+        } catch (RuntimeException | LinkageError denied) {
+            notifyBoard("Quest could not close the panels.");
+        }
+    }
+
+    private void open(Tile tile, boolean inRoom) {
+        if (!resumed || isFinishing() || isDestroyed()) return;
+        try {
+            if (tile.shortcut >= 0) {
+                if (!SystemLinks.open(this, tile.shortcut)) notifyBoard("This system shortcut is unavailable.");
+                return;
+            }
+            Intent launch = new Intent(Intent.ACTION_MAIN).addCategory(tile.category)
+                    .setComponent(tile.component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (!inRoom || tile.immersive()) {
+                startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
+                return;
+            }
+            if (hosted == null) {
+                hosted = new HostedPanels(this);
+                hosted.setOnCountChanged(this::syncCount);
+            }
+            if (hosted.count() >= 2) {
+                notifyBoard("Both slots are in use. Close panels or choose Quest.");
+                return;
+            }
+            launch.addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+            PendingIntent panel = PendingIntent.getActivity(this, ++serial, launch,
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_ONE_SHOT);
+            hosted.open(panel, ok -> {
+                syncCount();
+                notifyBoard(ok ? "Panel added. Quest controls its placement."
+                        : "Room could not open this panel. Try Quest.");
+            });
+            syncCount();
+        } catch (RuntimeException | LinkageError denied) {
+            notifyBoard(inRoom && tile.shortcut < 0 && !tile.immersive()
+                    ? "Hosting unavailable. Try Quest." : "Quest could not launch this app.");
+        }
+    }
+
+    private final Bitmap board = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888);
+    private final Canvas canvas = new Canvas(board);
+    private final TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final List<Target> targets = new ArrayList<>();
+    private int filter, page;
+    private boolean hostPanels;
+    private long minute = -1, expires, nextLaunch;
+    private record Target(int x, int y, int width, int height, int radius, IntSupplier action) {
+        boolean contains(int px, int py) {
+            int dx = Math.max(0, Math.max(x + radius - px, px - (x + width - radius)));
+            int dy = Math.max(0, Math.max(y + radius - py, py - (y + height - radius)));
+            return dx * dx + dy * dy <= radius * radius;
+        }
+    }
+
+    /** Called at low frequency from OpenXR. The board remains resident between changes. */
+    public boolean boardChanged() {
+        return dirty.get() || minute != System.currentTimeMillis() / 60_000
+                || (expires != 0 && SystemClock.uptimeMillis() >= expires);
+    }
+
+    /** Hit test exactly the last painted page, even if an app was just installed or removed. */
+    public int selectTile(int x, int y) {
+        if (x < 0 || y < 0 || x >= 1280 || y >= 720) return 0;
+        for (Target t : targets) if (t.contains(x, y)) return t.action.getAsInt();
+        return 0; // Header and gutters remain grab surfaces.
+    }
+
+    /** ARGB_8888 copy on arm64 yields little-endian, premultiplied RGBA bytes. */
+    public void drawBoard(ByteBuffer pixels, boolean roomVisible, boolean movieVisible, boolean follow) {
+        dirty.set(false);
+        minute = System.currentTimeMillis() / 60_000;
+        targets.clear();
+        canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR);
+        box(0, 0, 1280, 720, 42, NAVY);
+        header(roomVisible, follow);
+        List<Tile> all = catalog;
+        List<Tile> shown = new ArrayList<>();
+        int[] counts = new int[FILTERS.length];
+        for (Tile tile : all) {
+            for (int tab = 0; tab < counts.length; tab++) if (tile.matches(tab)) counts[tab]++;
+            if (tile.matches(filter)) shown.add(tile);
+        }
+        int pages = Math.max(1, (shown.size() + PAGE_SIZE - 1) / PAGE_SIZE);
+        page = Math.min(page, pages - 1);
+        navigation(counts, pages);
+        if (shown.isEmpty()) {
+            text(scanning.get() ? "Finding apps…" : "No apps visible in this category",
+                    640, 350, 32, SOFT, 1080);
+        }
+        for (int i = 0; i < PAGE_SIZE && page * PAGE_SIZE + i < shown.size(); i++)
+            tile(shown.get(page * PAGE_SIZE + i), 40 + i % 4 * 304, 188 + i / 4 * 170);
+        footer(movieVisible);
+        pixels.rewind();
+        board.copyPixelsToBuffer(pixels);
+        pixels.rewind();
+    }
+
+    private static final int NAVY = 0xff0d1726, SLATE = 0xff1d3046, SEA = 0xff15353f;
+    private static final int PAPER = 0xfff0f7ff, SOFT = 0xffb3c9df, MINT = 0xff58e5c1;
+    private static final int LILAC = 0xffb5c2ff, CORAL = 0xffff997f;
+
+    private void box(int x, int y, int w, int h, int r, int color) {
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(color);
+        canvas.drawRoundRect(x, y, x + w, y + h, r, r, paint);
+    }
+
+    private void text(String label, int x, int y, int size, int color, int width) {
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(color);
+        paint.setTypeface(Typeface.DEFAULT_BOLD);
+        paint.setTextAlign(Paint.Align.CENTER);
+        paint.setTextSize(size);
+        float measured = paint.measureText(label);
+        if (measured > width) paint.setTextSize(Math.max(19, size * width / measured));
+        String value = TextUtils.ellipsize(label, paint, width, TextUtils.TruncateAt.END).toString();
+        canvas.drawText(value, x, y - (paint.ascent() + paint.descent()) / 2, paint);
+    }
+
+    private void stroke(int color, int width) {
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setStrokeWidth(width);
+        paint.setColor(color);
+    }
+
+    private void line(int x, int y, int u, int v) { canvas.drawLine(x, y, u, v, paint); }
+
+    private void header(boolean roomVisible, boolean follow) {
+        stroke(MINT, 5);
+        canvas.drawRoundRect(44, 44, 90, 81, 8, 8, paint);
+        box(61, 29, 49, 39, 8, MINT);
+        text("Room", 185, 55, 42, PAPER, 135);
+        box(272, 22, 176, 66, 22, follow ? MINT : SLATE);
+        text(follow ? "Follow on" : "Follow off", 360, 55, 23, follow ? NAVY : PAPER, 154);
+        targets.add(new Target(272, 22, 176, 66, 22, () -> 5));
+        for (int i = 0; i < 3; i++)
+            for (int j = 0; j < 2; j++) box(495 + i * 14, 44 + j * 14, 8, 8, 4, SOFT);
+        text("Grab here to move", 658, 55, 23, SOFT, 230);
+        int color = roomVisible ? MINT : CORAL;
+        box(838, 29, 250, 52, 26, roomVisible ? SEA : 0xff402a2b);
+        box(855, 48, 14, 14, 7, color);
+        text(roomVisible ? "Passthrough on" : "Passthrough off", 976, 55, 22, color, 197);
+        text(LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm")), 1173, 55, 36, PAPER, 134);
+    }
+
+    private void navigation(int[] counts, int pages) {
+        int left = 40;
+        for (int i = 0; i < FILTERS.length; i++) {
+            int w = switch (i) { case 0 -> 179; case 1 -> 148; case 2 -> 164; default -> 125; };
+            box(left, 110, w, 66, 20, filter == i ? PAPER : SLATE);
+            text(FILTERS[i] + "  " + counts[i], left + w / 2, 143, 23,
+                    filter == i ? NAVY : SOFT, w - 24);
+            int next = i;
+            targets.add(new Target(left, 110, w, 66, 20, () -> {
+                filter = next;
+                page = 0;
+                notice = null;
+                return 1;
+            }));
+            left += w + 12;
+        }
+        int count = panelCount;
+        if (count > 0) {
+            box(718, 110, 198, 66, 20, 0xff402a2b);
+            text("Close panels  " + count, 817, 143, 22, CORAL, 180);
+            targets.add(new Target(718, 110, 198, 66, 20, () -> {
+                runOnUiThread(this::closePanels);
+                return 1;
+            }));
+        }
+        text((page + 1) + " / " + pages, 1087, 143, 25, PAPER, 116);
+        for (int sign : new int[]{-1, 1}) {
+            int x = sign < 0 ? 978 : 1196;
+            int next = page + sign;
+            boolean enabled = next >= 0 && next < pages;
+            box(x - 44, 110, 88, 66, 20, SLATE);
+            stroke(enabled ? MINT : 0xff65788d, 5);
+            line(x - sign * 6, 131, x + sign * 6, 143);
+            line(x - sign * 6, 155, x + sign * 6, 143);
+            targets.add(new Target(x - 44, 110, 88, 66, 20, () -> {
+                if (enabled) page = next;
+                return 1;
+            }));
+        }
+    }
+
+    private void tile(Tile app, int x, int y) {
+        boolean system = app.shortcut >= 0;
+        box(x, y, 288, 154, 22, system ? SEA : SLATE);
+        String kind = system ? "System" : app.immersive() ? "XR" : "Panel";
+        text(kind, x + 238, y + 24, 18, system ? MINT : app.immersive() ? LILAC : SOFT, 76);
+        if (system) systemIcon(app.shortcut, x + 144, y + 58);
+        else if (app.icon != null) canvas.drawBitmap(app.icon, x + 104, y + 18, null);
+        else text(app.name.substring(0, app.name.offsetByCodePoints(0, 1)), x + 144, y + 58, 52, MINT, 88);
+        String title = app.shortcut == 0 ? app.name + " · Project site" : app.name;
+        text(title, x + 144, y + 124, 26, PAPER, 264);
+        targets.add(new Target(x, y, 288, 154, 22, () -> {
+            long now = SystemClock.uptimeMillis();
+            if (now < nextLaunch) return 1;
+            nextLaunch = now + 650;
+            boolean external = system || app.immersive() || !hostPanels;
+            notifyBoard((external ? "Opening " : "Requesting panel for ") + app.name + "…");
+            runOnUiThread(() -> open(app, !external));
+            return 1;
+        }));
+    }
+
+    private void footer(boolean movieVisible) {
+        text("Panels via", 116, 548, 22, SOFT, 152);
+        for (int i = 0; i < 2; i++) {
+            boolean room = i == 1;
+            int x = 201 + i * 130;
+            box(x, 521, 120, 54, 18, room == hostPanels ? MINT : SLATE);
+            text(room ? "Room" : "Quest", x + 60, 548, 22, room == hostPanels ? NAVY : PAPER, 105);
+            targets.add(new Target(x, 521, 120, 54, 18, () -> {
+                hostPanels = room;
+                notice = null;
+                return 1;
+            }));
+        }
+        Notice n = notice;
+        expires = n != null && n.until > SystemClock.uptimeMillis() ? n.until : 0;
+        String hint = scanning.get() ? "Finding apps…" : partial ? "Quest limited the app list."
+                : filter == 1 ? "System shortcuts and apps grouped by package name."
+                : hostPanels ? "Room can request up to two hosted panels." : "Meta controls Quest windows. Room can’t save their positions.";
+        text(expires == 0 ? hint : n.text, 855, 548, 23, expires == 0 ? SOFT : PAPER, 746);
+
+        box(40, 584, 440, 96, 24, MINT);
+        text(movieVisible ? "Hide Motion" : "Show Motion", 294, 632, 30, NAVY, 277);
+        stroke(NAVY, 4);
+        canvas.drawRoundRect(102, 614, 156, 650, 6, 6, paint);
+        line(126, 625, 136, 632); line(126, 639, 136, 632); line(126, 625, 126, 639);
+
+        box(496, 584, 408, 96, 24, SLATE);
+        text("Recenter", 728, 632, 30, PAPER, 238);
+        stroke(PAPER, 4);
+        canvas.drawCircle(608, 632, 16, paint);
+        line(584, 632, 597, 632); line(619, 632, 632, 632);
+        line(608, 608, 608, 621); line(608, 643, 608, 656);
+
+        box(920, 584, 320, 96, 24, 0xff402a2b);
+        text("Exit Room", 1105, 632, 30, CORAL, 199);
+        stroke(CORAL, 5);
+        line(966, 620, 990, 644); line(966, 644, 990, 620);
+        targets.add(new Target(40, 584, 440, 96, 24, () -> 2));
+        targets.add(new Target(496, 584, 408, 96, 24, () -> 3));
+        targets.add(new Target(920, 584, 320, 96, 24, () -> 4));
+    }
+
+    private void systemIcon(int id, int x, int y) {
+        int base = canvas.save();
+        canvas.translate(x, y);
+        stroke(MINT, 4);
+        switch (id) {
+            case 0 -> { // Browser
+                canvas.drawCircle(0, 0, 31, paint);
+                canvas.drawOval(-13, -31, 13, 31, paint);
+                line(-28, -10, 28, -10);
+                line(-28, 10, 28, 10);
+            }
+            case 1 -> { // Files
+                canvas.drawRoundRect(-32, -15, 32, 24, 6, 6, paint);
+                line(-32, -12, -32, -24); line(-32, -24, -10, -24); line(-10, -24, 0, -15);
+            }
+            case 2 -> { // Settings
+                for (int i = -1; i <= 1; i++) {
+                    int cy = i * 21, cx = i == 0 ? 13 : -13;
+                    line(-30, cy, cx - 8, cy); line(cx + 8, cy, 30, cy);
+                    canvas.drawCircle(cx, cy, 7, paint);
+                }
+            }
+            case 3 -> { // Store
+                canvas.drawRoundRect(-27, -15, 27, 29, 6, 6, paint);
+                canvas.drawArc(-12, -30, 12, 0, 180, 180, false, paint);
+                line(-12, -15, -12, -8); line(12, -15, 12, -8);
+            }
+            case 4 -> { // Hand tracking
+                for (int i = 0; i < 4; i++) {
+                    int finger = -17 + i * 11;
+                    int top = -34 + Math.abs(1 - i) * 8;
+                    line(finger, -6, finger, top + 5);
+                    canvas.drawArc(finger, top, finger + 11, top + 10, 180, 180, false, paint);
+                    line(finger + 11, -6, finger + 11, top + 5);
+                }
+                line(-17, -6, -17, 7); line(-17, 7, -29, -4); line(-29, -4, -35, 3);
+                line(-35, 3, -12, 29); line(-12, 29, 16, 29);
+                line(16, 29, 27, 11); line(27, 11, 27, -6);
+            }
+            case 5 -> { // Downloads
+                line(0, -30, 0, 10); line(-15, -4, 0, 11); line(15, -4, 0, 11);
+                line(-28, 12, -28, 26); line(-28, 26, 28, 26); line(28, 26, 28, 12);
+            }
+            case 6 -> { // Media
+                canvas.drawRoundRect(-31, -25, 31, 25, 6, 6, paint);
+                canvas.drawCircle(13, -10, 5, paint);
+                line(-29, 14, -12, -4); line(-12, -4, 2, 11);
+                line(2, 11, 10, 4); line(10, 4, 29, 23);
+            }
+            default -> { // Report a bug
+                canvas.drawRoundRect(-18, -21, 18, 27, 15, 15, paint);
+                for (int side : new int[]{-1, 1}) {
+                    line(side * 9, -20, side * 16, -29);
+                    for (int i = -1; i <= 1; i++)
+                        line(side * 19, 3 + i * 11, side * 30, 3 + i * 18);
+                }
+                line(-16, -4, 16, -4); line(0, -4, 0, 24);
+            }
+        }
+        canvas.restoreToCount(base);
+    }
+}

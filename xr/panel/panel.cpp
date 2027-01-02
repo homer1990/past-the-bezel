@@ -6,8 +6,13 @@
 #include "panel.hpp"
 #include "vulkan.hpp"
 #ifdef XR_USE_PLATFORM_ANDROID
-#include "controls.hpp"
-#include "hands.hpp"
+#include "drivers/quest/controls.hpp"
+#include "drivers/quest/hands.hpp"
+#include "drivers/quest/extensions.hpp"
+#ifdef PTB_ROOM
+#include "drivers/quest/board.hpp"
+#include "drivers/quest/passthrough.hpp"
+#endif
 #include "hints.hpp"
 #include <android/log.h>
 #endif
@@ -50,12 +55,24 @@ struct Panel::Impl {
 #ifdef XR_USE_PLATFORM_ANDROID
     std::optional<detail::Controls> controls;
     std::optional<detail::Hands> hands;
-    bool handExtensions = false;
+    detail::Extensions extensions;
     XrSpace view{};
+#ifdef PTB_ROOM
+    Workspace workspace;
+    detail::Board board;
+    detail::Passthrough room;
+    XrSwapchain launcher{};
+    std::vector<XrSwapchainImageVulkan2KHR> boardImages;
+#else
     Placement placement;
+#endif
     void cancelInput() {
         if (hands) hands->cancel();
+#ifdef PTB_ROOM
+        workspace.cancel();
+#else
         placement.cancelGrab();
+#endif
     }
     bool focused = false;
     bool resumed = true;
@@ -81,6 +98,10 @@ struct Panel::Impl {
     bool frame(std::span<const std::uint8_t> rgba, XrSwapchain target);
     ~Impl() {
         graphics.drain();
+#ifdef PTB_ROOM
+        room.close();
+        if (launcher) xrDestroySwapchain(launcher);
+#endif
         // The owner has stopped the codec by now. xrEndSession must not
         // race a decoder still writing into an Android Surface.
         if (stopping) xrEndSession(session);
@@ -133,12 +154,10 @@ Panel::Panel(void* vm, void* activity) : impl(std::make_unique<Impl>()) {
                                         XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME};
     impl->surfaceSupported = supports(XR_KHR_ANDROID_SURFACE_SWAPCHAIN_EXTENSION_NAME);
     if (impl->surfaceSupported) extensions.push_back(XR_KHR_ANDROID_SURFACE_SWAPCHAIN_EXTENSION_NAME);
-    impl->handExtensions = supports(XR_EXT_HAND_TRACKING_EXTENSION_NAME) &&
-                           supports(XR_FB_HAND_TRACKING_AIM_EXTENSION_NAME);
-    if (impl->handExtensions) {
-        extensions.push_back(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
-        extensions.push_back(XR_FB_HAND_TRACKING_AIM_EXTENSION_NAME);
-    }
+    impl->extensions.append(extensions, supports);
+#ifdef PTB_ROOM
+    impl->board.open(vm, activity);
+#endif
     XrInstanceCreateInfo info{XR_TYPE_INSTANCE_CREATE_INFO};
     info.next = &platform;
     info.enabledExtensionCount = static_cast<std::uint32_t>(extensions.size());
@@ -152,20 +171,28 @@ void Panel::setResumed(bool resumed) {
 }
 
 bool Panel::paused() const {
+#ifdef PTB_ROOM
+    return impl->workspace.media().paused();
+#else
     return impl->placement.paused();
+#endif
 }
 
 bool Panel::requestedHome() const {
+#ifdef PTB_ROOM
+    return false; // The Room launcher owns navigation within the immersive session.
+#else
     return impl->placement.requestedHome();
+#endif
 }
 
 void Panel::Impl::openControls(XrSystemId system) {
     // Each input source and the overlay can fail independently of playback.
     XrSystemHandTrackingPropertiesEXT tracking{XR_TYPE_SYSTEM_HAND_TRACKING_PROPERTIES_EXT};
     XrSystemProperties props{XR_TYPE_SYSTEM_PROPERTIES};
-    if (handExtensions) props.next = &tracking;
+    if (extensions.hands) props.next = &tracking;
     const bool haveProperties = xrGetSystemProperties(instance, system, &props) == XR_SUCCESS;
-    if (haveProperties && tracking.supportsHandTracking) {
+    if (extensions.hands && haveProperties && tracking.supportsHandTracking) {
         try {
             hands.emplace().open(instance, session);
         } catch (const std::exception& error) {
@@ -179,7 +206,21 @@ void Panel::Impl::openControls(XrSystemId system) {
         controls.reset();
         __android_log_print(ANDROID_LOG_WARN, "PastTheBezel", "Controls unavailable: %s", error.what());
     }
+    maxLayers = haveProperties ? props.graphicsProperties.maxLayerCount : 1;
+#ifdef PTB_ROOM
+    if (maxLayers < 4) throw std::runtime_error("Room requires at least four composition layers");
+    createSwapchain(launcher, boardImages);
+    if (extensions.room) {
+        try {
+            room.open(instance, system, session);
+        } catch (const std::exception& e) {
+            __android_log_print(ANDROID_LOG_WARN, "PastTheBezel", "Passthrough unavailable: %s", e.what());
+        }
+    }
+    if (!controls && !hands) throw std::runtime_error("Room needs controllers or hand tracking");
+#else
     if (!controls && !hands) return;
+#endif
     XrReferenceSpaceCreateInfo space{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
     space.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
     space.poseInReferenceSpace.orientation.w = 1;
@@ -188,7 +229,7 @@ void Panel::Impl::openControls(XrSystemId system) {
         __android_log_print(ANDROID_LOG_WARN, "PastTheBezel", "Viewer space unavailable");
     }
     if (!haveProperties || props.graphicsProperties.maxLayerCount < 3) return;
-    maxLayers = props.graphicsProperties.maxLayerCount;
+
     try {
         createSwapchain(hints, hintImages);
     } catch (const std::exception& error) {
@@ -206,7 +247,17 @@ void Panel::Impl::readControls(const XrFrameState& frame) {
             if (view) input->head = detail::locateTracked(view, local, time);
             if (hands) hands->read(*input, local, time);
             input->toolbar = hints && hintImages.empty();
-            placement.update(*input, static_cast<float>(frame.predictedDisplayPeriod) * 1e-9f);
+            const float dt = static_cast<float>(frame.predictedDisplayPeriod) * 1e-9f;
+#ifdef PTB_ROOM
+            // Reserve room image, both windows and one pointer before offering a strip.
+            const auto used = 1u + (workspace.mediaShown() ? 1u : 0u) + (room.layer() ? 1u : 0u);
+            // Never enable an invisible wrist button, even if a pointer enters on this frame.
+            if (!input->toolbar || maxLayers < used + (workspace.mediaShown() ? 3u : 2u)) input->hands[0].wrist.reset();
+            input->toolbar = input->toolbar && maxLayers >= (room.layer() ? 5u : 4u);
+            workspace.update(*input, dt, board);
+#else
+            placement.update(*input, dt);
+#endif
             return;
         }
     }
@@ -214,6 +265,9 @@ void Panel::Impl::readControls(const XrFrameState& frame) {
 }
 
 bool Panel::visible() const {
+#ifdef PTB_ROOM
+    if (!impl->workspace.mediaShown()) return false;
+#endif
     return impl->state == State::running && impl->visible;
 }
 
@@ -322,11 +376,17 @@ void Panel::Impl::createSwapchain(XrSwapchain& chain, std::vector<XrSwapchainIma
 
 Panel::State Panel::poll() {
     auto& p = *impl;
+#ifdef PTB_ROOM
+    if (p.workspace.exiting()) return p.state = State::finished;
+#endif
     while (p.state != State::finished) {
         XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
         auto result = xrPollEvent(p.instance, &event);
         if (result == XR_EVENT_UNAVAILABLE) break;
         check(result, "Poll OpenXR events");
+#ifdef PTB_ROOM
+        p.room.event(event);
+#endif
         if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) return p.state = State::finished;
         if (event.type != XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) continue;
         const auto& change = reinterpret_cast<const XrEventDataSessionStateChanged&>(event);
@@ -397,7 +457,14 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
     quad.subImage.swapchain = target;
     quad.subImage.imageRect.extent = {width, height};
 #ifdef XR_USE_PLATFORM_ANDROID
+#ifdef PTB_ROOM
+    room.setRunning(resumed && visible);
+#endif
     readControls(frame);
+#ifdef PTB_ROOM
+    const auto& placement = workspace.active();
+    XrCompositionLayerQuad menu{}, movie{}, watch{};
+#endif
     quad.pose = placement.pose();
     quad.size = {placement.width(), placement.height()};
     XrCompositionLayerQuad strip{}, guide{}, pointer{}, tool{};
@@ -410,13 +477,34 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
     XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
     end.displayTime = frame.predictedDisplayTime;
     end.environmentBlendMode = opaque;
-    const XrCompositionLayerBaseHeader* layers[5]{};
+    const XrCompositionLayerBaseHeader* layers[9]{};
     auto add = [&](const XrCompositionLayerQuad& item) {
         layers[end.layerCount++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&item);
     };
     if (frame.shouldRender && (target != swapchain || hasImage)) {
-        add(quad);
         end.layers = layers;
+#ifdef PTB_ROOM
+        const auto* background = room.layer();
+        if (background)
+            layers[end.layerCount++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(background);
+        const auto pixels = board.changes(background != nullptr, workspace.mediaShown(),
+                                          workspace.following(), frame.predictedDisplayTime);
+        if (!pixels.empty()) transfer(launcher, boardImages, pixels);
+
+        menu = quad;
+        menu.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        menu.subImage.swapchain = launcher;
+        menu.pose = workspace.board().pose();
+        menu.size = {workspace.board().width(), workspace.board().height()};
+        movie = quad;
+        movie.pose = workspace.media().pose();
+        movie.size = {workspace.media().width(), workspace.media().height()};
+        if (workspace.mediaShown() && !workspace.mediaOnTop()) add(movie);
+        add(menu);
+        if (workspace.mediaShown() && workspace.mediaOnTop()) add(movie);
+#else
+        add(quad);
+#endif
 #ifdef XR_USE_PLATFORM_ANDROID
         if (hints && !hintImages.empty()) {
             try {
@@ -437,8 +525,25 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
             strip.subImage.imageRect = {{0, row}, {1280, 96}};
             strip.size = {placement.width(), placement.width() * Placement::stripHeight};
             strip.pose = placement.offset(0, placement.stripY(), 0);
-            add(strip);
-            if (editing && maxLayers >= 5) {
+            const auto handle = placement.handle();
+            const auto cursor = placement.cursor();
+            const std::uint32_t needed = handle || cursor ? 1u : 0u;
+#ifdef PTB_ROOM
+            const bool showStrip = editing || (&placement == &workspace.media() &&
+                maxLayers >= (background ? 5u : 4u));
+            // Keep the touch target visible only while another layer is available.
+            if (const auto wrist = workspace.watch(); wrist && end.layerCount + needed < maxLayers) {
+                watch = strip;
+                watch.pose = *wrist;
+                watch.subImage.imageRect = {{160, 192}, {64, 64}};
+                watch.size = {0.067f, 0.067f};
+                add(watch);
+            }
+#else
+            const bool showStrip = true;
+#endif
+            if (showStrip && end.layerCount + needed < maxLayers) add(strip);
+            if (editing && end.layerCount + (handle ? 2u : 1u) < maxLayers) {
                 guide = strip;
                 guide.subImage.imageRect = {{0, 552}, {288, 162}};
                 guide.size = quad.size;
@@ -447,8 +552,7 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
             }
             // On a three-layer runtime give the moving tool priority over
             // the centre marker. Both cursors use the same static atlas.
-            const auto handle = placement.handle();
-            if (const auto cursor = placement.cursor(); cursor && (!handle || maxLayers >= 4)) {
+            if (cursor && end.layerCount + (handle ? 1u : 0u) < maxLayers) {
                 pointer = strip;
                 pointer.pose = *cursor;
                 pointer.subImage.imageRect = {{placement.grabbed() ? 64 : 0, 192}, {64, 64}};
@@ -456,7 +560,7 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
                 pointer.size = {size, size};
                 add(pointer);
             }
-            if (handle) {
+            if (handle && end.layerCount < maxLayers) {
                 tool = strip;
                 const int x = 320 + 240 * static_cast<int>(handle->tool);
                 tool.subImage.imageRect = {{x, handle->engaged ? 632 : 552}, {240, 72}};

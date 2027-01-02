@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+#include "board.hpp"
+#include "panel/panel.hpp"
+#include <stdexcept>
+
+namespace ptb::detail {
+
+void Board::require(bool ok, const char* message) {
+    if (env_->ExceptionCheck()) {
+        env_->ExceptionDescribe();
+        env_->ExceptionClear();
+        ok = false;
+    }
+    if (!ok) throw std::runtime_error(message);
+}
+
+void Board::open(void* vm, void* activity) {
+    if (static_cast<JavaVM*>(vm)->GetEnv(reinterpret_cast<void**>(&env_), JNI_VERSION_1_6) != JNI_OK)
+        throw std::runtime_error("Room requires an attached render thread");
+    activity_ = static_cast<jobject>(activity);
+    auto cls = env_->GetObjectClass(activity_);
+    require(cls, "No Room activity");
+    select_ = env_->GetMethodID(cls, "selectTile", "(II)I");
+    require(select_, "No tile selector");
+    changed_ = env_->GetMethodID(cls, "boardChanged", "()Z");
+    require(changed_, "No board state");
+    draw_ = env_->GetMethodID(cls, "drawBoard", "(Ljava/nio/ByteBuffer;ZZZ)V");
+    require(draw_, "No board painter");
+    env_->DeleteLocalRef(cls);
+    pixels_.resize(Panel::bytes);
+}
+
+Command Board::select(int x, int y) {
+    int code = env_->CallIntMethod(activity_, select_, x, y);
+    require(code >= 0 && code <= 5, "Invalid Room command");
+    if (code) dirty_ = true;
+    return static_cast<Command>(code);
+}
+
+std::span<const std::uint8_t> Board::changes(bool room, bool media, bool follow, XrTime time) {
+    if (time >= nextCheck_) {
+        nextCheck_ = time + 200'000'000;
+        if (env_->CallBooleanMethod(activity_, changed_)) dirty_ = true;
+        require(true, "Cannot check board");
+    }
+    if (!dirty_ && room == room_ && media == media_ && follow == follow_) return {};
+    auto bytes = env_->NewDirectByteBuffer(pixels_.data(), static_cast<jlong>(pixels_.size()));
+    require(bytes, "Cannot map board pixels");
+    env_->CallVoidMethod(activity_, draw_, bytes, room, media, follow);
+    env_->DeleteLocalRef(bytes);
+    require(true, "Cannot draw board");
+    dirty_ = false;
+    room_ = room;
+    media_ = media;
+    follow_ = follow;
+    return pixels_;
+}
+
+} // namespace ptb::detail

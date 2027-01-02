@@ -90,6 +90,16 @@ void Hands::read(Input& input, XrSpace local, XrTime time) {
         hand.optical = true;
         hand.aim = aim.aimPose;
         hand.palm = palm.pose.position;
+        const auto position = [&](int joint) -> std::optional<XrVector3f> {
+            const auto& j = joints[joint];
+            constexpr auto flags = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
+            if ((j.locationFlags & flags) != flags) return {};
+            const auto& p = j.pose.position;
+            if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) return {};
+            return p;
+        };
+        hand.wrist = position(XR_HAND_JOINT_WRIST_EXT);
+        hand.indexTip = position(XR_HAND_JOINT_INDEX_TIP_EXT);
 
         // One neutral sample arms both gestures. Never turn a held pinch
         // into a new command after tracking loss, focus changes or a menu.

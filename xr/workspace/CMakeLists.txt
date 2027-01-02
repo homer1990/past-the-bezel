@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: MPL-2.0
+cmake_minimum_required(VERSION 3.22)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    project(PastTheBezelWorkspace LANGUAGES CXX)
+    include(CTest)
+endif()
+
+# Use only the portable pose types. No running XR service or graphics API.
+add_library(ptb-workspace STATIC workspace.cpp ../panel/placement.cpp)
+target_compile_features(ptb-workspace PUBLIC cxx_std_20)
+target_include_directories(ptb-workspace PUBLIC ..)
+if(ANDROID)
+    target_link_libraries(ptb-workspace PUBLIC OpenXR::headers)
+else()
+    find_path(OPENXR_INCLUDE_DIR openxr/openxr.h REQUIRED)
+    target_include_directories(ptb-workspace PUBLIC "${OPENXR_INCLUDE_DIR}")
+    if(BUILD_TESTING)
+        add_executable(ptb-workspace-tests tests.cpp)
+        target_link_libraries(ptb-workspace-tests PRIVATE ptb-workspace)
+        add_test(NAME workspace COMMAND ptb-workspace-tests)
+    endif()
+endif()

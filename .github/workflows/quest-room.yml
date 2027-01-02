@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: MPL-2.0
+name: Quest driver and Room APK
+
+on:
+  push:
+    branches: [experiment/openxr-panel]
+    paths:
+      - xr/android/**
+      - xr/panel/**
+      - xr/workspace/**
+      - xr/drivers/quest/**
+      - '!xr/drivers/quest/**/*.md'
+      - '!xr/workspace/**/*.md'
+      - xr/CMakeLists.txt
+      - .github/workflows/quest-room.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Select JDK 17 and install Android build tools
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          gradle-version: '8.13'
+          cache-disabled: true
+      - name: Assemble offline arm64 debug APK
+        run: gradle --no-daemon -p xr/drivers/quest assembleDebug
+      - name: Verify native libraries, signature and offline permissions
+        run: |
+          mkdir -p out
+          cp xr/drivers/quest/build/outputs/apk/debug/*.apk out/ptb-quest-room.apk
+          cd out
+          apk=ptb-quest-room.apk
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify --verbose "$apk"
+          "$tools/aapt" dump badging "$apk" > ../badging.txt
+          grep -F "package: name='io.github.homer1990.pastthebezel.room'" ../badging.txt
+          grep -F "launchable-activity: name='io.github.homer1990.pastthebezel.room.RoomActivity'" ../badging.txt
+          "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > ../manifest.txt
+          grep -F 'com.oculus.intent.category.2D' ../manifest.txt
+          grep -F 'com.oculus.intent.category.VR"' ../manifest.txt
+          grep -F 'io.github.homer1990.pastthebezel.room.RoomActivity' ../manifest.txt
+          grep -F 'uses-metavr-sdk' ../manifest.txt
+          grep -F 'com.oculus.feature.PASSTHROUGH' ../manifest.txt
+          grep -F 'com.oculus.vrshell' ../manifest.txt
+          unzip -t "$apk" classes.dex
+          "$tools/aapt" dump permissions "$apk" > permissions.txt
+          cat permissions.txt
+          grep -F com.oculus.permission.HAND_TRACKING permissions.txt
+          grep -F MANAGE_APP_VOLUMETRIC_WINDOWS permissions.txt
+          if grep -E 'INTERNET|CAMERA|RECORD_AUDIO|QUERY_ALL_PACKAGES|BOOT_COMPLETED' permissions.txt; then exit 1; fi
+          unzip -t "$apk" lib/arm64-v8a/libptb_card.so
+          unzip -t "$apk" lib/arm64-v8a/libopenxr_loader.so
+          python3 - "$apk" <<'PYTHON'
+          import sys
+          from pathlib import Path
+          from zipfile import ZipFile, ZIP_STORED
+          with ZipFile(sys.argv[1]) as apk:
+              native = apk.read("lib/arm64-v8a/libptb_card.so")
+              dex = b"".join(apk.read(n) for n in apk.namelist() if n.startswith("classes") and n.endswith(".dex"))
+              for name in (b"drawBoard", b"selectTile", b"boardChanged"):
+                  if name not in native or name not in dex:
+                      sys.exit("Missing JNI entry " + name.decode())
+              if b"xrCreatePassthroughFB" not in native or b"getHostedManager" not in dex:
+                  sys.exit("Missing Quest integration")
+              video = apk.getinfo("assets/motion.mp4")
+              if video.compress_type != ZIP_STORED:
+                  sys.exit("MediaExtractor requires a file descriptor for an uncompressed movie")
+              if apk.read(video) != Path("../xr/android/src/main/assets/motion.mp4").read_bytes():
+                  sys.exit("Bundled movie differs from the original")
+          PYTHON
+          sha256sum "$apk" | tee "$apk.sha256"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ptb-quest-room
+          path: out/
+          if-no-files-found: error
+          retention-days: 7

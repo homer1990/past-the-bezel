@@ -21,6 +21,7 @@ struct Hand {
     bool optical = false;
     // The rays choose points on the panel. Palm separation supplies depth and scale.
     std::optional<XrVector3f> palm;
+    std::optional<XrVector3f> wrist, indexTip;
 };
 
 struct Input {
@@ -55,6 +56,7 @@ public:
     float stripY() const { return -height()/2 - (0.015f + stripHeight/2) * width_; }
 
 private:
+    friend class Workspace;
     enum class Target { panel, center, pause, home };
     struct Hit { float u, v, distance; Target target; };
     std::optional<Hit> hit(const XrPosef& aim, bool toolbar) const;

@@ -141,7 +141,11 @@ struct Atlas {
         };
         button(630, "CENTER", edge, false);
         button(844, paused ? "RESUME" : "PAUSE", paused ? mint : coral, true);
+#ifdef PTB_ROOM
+        button(1058, "HIDE", paper, true);
+#else
         button(1058, "HOME", paper, true);
+#endif
     }
 
     void grabGuide() {
@@ -246,6 +250,13 @@ std::vector<std::uint8_t> hintAtlas() {
     atlas.paint(0, 192, 64, 256, mint, [&](float x, float y) { return ring(x, y) - 3.5f; });
     for (const auto& [r, color] : {std::pair{27.f, ink}, {23.f, paper}, {19.f, coral}})
         atlas.box(96 - r, 224 - r, 2*r, 2*r, r, color);
+#ifdef PTB_ROOM
+    // A watch-sized recall button, with the same overlapping panes as the board.
+    atlas.box(162, 194, 60, 60, 18, ink);
+    atlas.box(171, 218, 26, 22, 5, mint);
+    atlas.box(174, 221, 20, 16, 3, ink);
+    atlas.box(184, 207, 27, 23, 5, mint);
+#endif
     return std::move(atlas.pixels);
 }
 
