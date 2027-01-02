@@ -21,6 +21,9 @@ public:
 
 #ifdef XR_USE_PLATFORM_ANDROID
     Panel(void* vm, void* activity);
+#ifdef PTB_RELAY
+    void startRelay(const char* filesDir);
+#endif
     // The producer must stop before closeSurface() or panel destruction.
     // The returned Android Surface belongs to the runtime.
     bool visible() const;

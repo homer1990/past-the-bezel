@@ -3,28 +3,36 @@ plugins {
     id("com.android.application") version "8.9.2"
 }
 
-val orbit = providers.gradleProperty("orbit").isPresent
+val relay = providers.gradleProperty("relay").isPresent
+val orbit = relay || providers.gradleProperty("orbit").isPresent
 
 android {
     namespace = "io.github.homer1990.pastthebezel.room"
     compileSdk = 35
     ndkVersion = "27.2.12479018"
     defaultConfig {
-        applicationId = if (orbit) "io.github.homer1990.pastthebezel.orbit" else "io.github.homer1990.pastthebezel.room"
-        manifestPlaceholders["ptbLabel"] = if (orbit) "Past the Bezel · Orbit" else "Past the Bezel · Room"
+        val variant = when {
+            relay -> "Relay"
+            orbit -> "Orbit"
+            else -> "Room"
+        }
+        applicationId = "io.github.homer1990.pastthebezel.${variant.lowercase()}"
+        manifestPlaceholders["ptbLabel"] = "Past the Bezel · $variant"
         minSdk = 32
         targetSdk = 34
-        versionCode = if (orbit) 11 else 10
-        versionName = if (orbit) "0.11" else "0.10"
+        val revision = if (relay) 12 else if (orbit) 11 else 10
+        versionCode = revision
+        versionName = "0.$revision"
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild {
             cmake {
                 arguments += "-DPTB_ROOM=ON"
+                arguments += if (relay) "-DPTB_RELAY=ON" else "-DPTB_RELAY=OFF"
                 arguments += if (orbit) "-DPTB_ORBIT=ON" else "-DPTB_ORBIT=OFF"
             }
         }
     }
-    sourceSets.getByName("main").assets.srcDir("../../android/src/main/assets")
+    if (!relay) sourceSets.getByName("main").assets.srcDir("../../android/src/main/assets")
     androidResources { noCompress += "mp4" }
     buildFeatures { prefab = true }
     externalNativeBuild {

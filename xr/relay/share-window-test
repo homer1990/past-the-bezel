@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MPL-2.0
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Run against a private mock ADB and sender. No headset or session bus required.
+set -euo pipefail
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+cp -- "$(dirname -- "$0")/share-window" "$tmp/"
+cd "$tmp"
+export PATH="$tmp:/usr/bin:/bin"
+unset ANDROID_SERIAL
+
+cat >adb <<'MOCK'
+#!/usr/bin/env bash
+set -eu
+echo "$*" >> calls
+if [[ $1 == get-serialno ]]; then
+    [[ $test_case != multiple || -n ${ANDROID_SERIAL:-} ]] || exit 1
+    echo "${ANDROID_SERIAL:-quest}"
+    exit 0
+fi
+[[ $1 == -s && $2 == "${ANDROID_SERIAL:-quest}" ]] || exit 1
+shift 2
+case "$*" in
+    get-state) if [[ $test_case == offline ]]; then echo offline; else echo device; fi ;;
+    'exec-out run-as io.github.homer1990.pastthebezel.relay cat files/ptb-relay')
+        [[ $test_case != missing ]] || exit 1
+        echo 'ptb.relay.0123456789abcdef0123456789abcdef fedcba9876543210fedcba9876543210'
+        if [[ $test_case == malformed ]]; then echo injected; fi ;;
+    'forward --no-rebind localfilesystem:'*' localabstract:ptb.relay.0123456789abcdef0123456789abcdef')
+        socket=${3#localfilesystem:}
+        echo "$socket" > path
+        [[ $test_case != clash && $(stat -c %a "$(dirname "$socket")") == 700 ]] || exit 1
+        touch "$socket"
+        if [[ $test_case == interrupted_forward ]]; then kill -TERM "$PPID"; fi ;;
+    'forward --remove localfilesystem:'*) [[ ${3#localfilesystem:} == "$(cat path)" ]]; touch removed ;;
+    *) exit 1 ;;
+esac
+MOCK
+cat >ptb-send <<'MOCK'
+#!/usr/bin/env bash
+set -eu
+echo "$*" >> calls
+[[ $# == 2 && $2 == "$(cat path)" && -e $2 && ! -v ticket && ! -v record ]]
+read -r value
+[[ $value == fedcba9876543210fedcba9876543210 ]]
+echo "$1" > sent
+case "$test_case" in
+    failed) exit 7 ;;
+    interrupt) kill -INT "$PPID"; exec sleep 3 ;;
+esac
+MOCK
+chmod +x adb ptb-send share-window
+check() {
+    export test_case=$1
+    local expected=$2 result=0
+    shift 2
+    rm -f calls sent path removed
+    timeout 6 ./share-window "$@" >output 2>&1 || result=$?
+    if (( result != expected )); then echo "$test_case returned $result, expected $expected" >&2; exit 1; fi
+    if [[ -f path ]]; then
+        [[ ! -e $(dirname "$(cat path)") ]]
+        [[ $test_case == clash || -f removed ]]
+    fi
+    if [[ -f calls ]]; then
+        if grep -Fq 'fedcba9876543210fedcba9876543210' output calls; then exit 1; fi
+    fi
+}
+check help 0 --help
+[[ ! -e calls ]]
+check invalid 2 --window --test-card
+[[ ! -e calls ]]
+for error in offline multiple missing malformed; do
+    check "$error" 1
+    [[ ! -e path && ! -e sent ]]
+done
+check clash 1
+[[ -f path && ! -e sent && ! -e removed ]]
+check default 0
+[[ $(cat sent) == --test-card ]]
+ANDROID_SERIAL=selected check multiple 0 --window
+[[ $(cat sent) == --window && -f removed ]]
+check failed 7 --test-card
+check interrupted_forward 143
+[[ ! -e sent && -e removed ]]
+check interrupt 130
+[[ -e sent && -e removed ]]
+echo "PASS Relay launcher modes, device selection, ticket, cleanup and interruption"

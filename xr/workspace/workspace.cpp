@@ -31,6 +31,15 @@ void Workspace::cancel() {
     reference_.reset();
 }
 
+void Workspace::setMediaShown(bool shown) {
+    if (mediaShown_ == shown) return;
+    cancel();
+    mediaShown_ = shown;
+    mediaFront_ = mediaActive_ = false;
+    media_.paused_ = media_.requestedHome_ = false;
+    initialized_ = false;
+}
+
 void Workspace::arrange(const XrPosef& head) {
 #ifdef PTB_ORBIT
     palm_.cancel();

@@ -236,6 +236,52 @@ public final class RoomActivity extends NativeActivity {
         return 0; // Header and gutters remain grab surfaces.
     }
 
+    private boolean relay() { return getPackageName().endsWith(".relay"); }
+
+    /** Replace the shared image on loss. Keep the launcher targets untouched. */
+    public void drawRelayStatus(ByteBuffer pixels, int state) {
+        boolean idle = state == 1;
+        int accent = idle ? MINT : SOFT;
+        int dark = idle ? NAVY : 0xff222a33;
+        canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR);
+        box(0, 0, 1280, 720, 0, dark);
+        box(54, 46, 234, 58, 29, idle ? SEA : 0xff36414d);
+        box(77, 67, 16, 16, 8, accent);
+        text("View only", 184, 75, 26, accent, 160);
+        text("Relay", 1147, 75, 32, SOFT, 146);
+        stroke(accent, 9);
+        canvas.drawRoundRect(543, 168, 694, 265, 13, 13, paint);
+        line(618, 265, 618, 293);
+        line(582, 293, 655, 293);
+        box(638, 198, 104, 85, 16, dark);
+        stroke(accent, 8);
+        canvas.drawRoundRect(652, 211, 738, 274, 12, 12, paint);
+        String title = switch (state) {
+            case 1 -> "Ready for one window";
+            case 2 -> "Desktop disconnected";
+            case 3 -> "Sharing paused";
+            case 4 -> "Sharing stopped";
+            default -> "Receiver unavailable";
+        };
+        String hint = switch (state) {
+            case 1 -> "On your PC, run this from the extracted Relay folder";
+            case 2 -> "This panel will close in 15 seconds. To reconnect, run";
+            case 3 -> "Choose Resume, then start a new share on your PC.";
+            case 4 -> "Bring Relay back into focus to start a new session.";
+            default -> "Close the receiver and reopen it to try again.";
+        };
+        text(title, 640, 374, 54, PAPER, 1130);
+        text(hint, 640, 452, 30, SOFT, 1150);
+        if (state == 1 || state == 2) {
+            box(314, 506, 652, 84, 23, idle ? SEA : 0xff36414d);
+            text("./share-window --window", 640, 548, 37, accent, 610);
+        }
+        text("Your mouse and keyboard stay on the PC", 640, 655, 25, SOFT, 1112);
+        pixels.rewind();
+        board.copyPixelsToBuffer(pixels);
+        pixels.rewind();
+    }
+
     /** ARGB_8888 copy on arm64 yields little-endian, premultiplied RGBA bytes. */
     public void drawBoard(ByteBuffer pixels, boolean roomVisible, boolean movieVisible, boolean follow) {
         paintBoard(pixels, roomVisible, movieVisible, follow, false, false);
@@ -321,7 +367,7 @@ public final class RoomActivity extends NativeActivity {
         stroke(MINT, 5);
         canvas.drawRoundRect(44, 44, 90, 81, 8, 8, paint);
         box(61, 29, 49, 39, 8, MINT);
-        text(orbit ? "Orbit" : "Room", 185, 55, 42, PAPER, 135);
+        text(relay() ? "Relay" : orbit ? "Orbit" : "Room", 185, 55, 42, PAPER, 135);
         box(272, 22, 176, 66, 22, follow ? MINT : SLATE);
         text(follow ? "Follow on" : "Follow off", 360, 55, 23, follow ? NAVY : PAPER, 154);
         targets.add(new Target(272, 22, 176, 66, 22, () -> 5));
@@ -425,15 +471,25 @@ public final class RoomActivity extends NativeActivity {
         String hint = scanning.get() ? "Finding apps…" : partial ? "Quest limited the app list."
                 : filter == 1 ? "System shortcuts and apps grouped by package name."
                 : hostPanels ? "Room can request up to two hosted panels." : "Meta controls Quest windows. Room can’t save their positions.";
+        if (relay()) hint = movieVisible ? "Hide the window to end sharing." : "Open the receiver before sharing a window.";
         if (palm) hint = "Face an open palm at the target. Hold, close, then twist.";
         text(expires == 0 ? hint : n.text, 855, row, 23, expires == 0 ? SOFT : PAPER, 746);
 
         int dy = orbit ? 14 : 0;
         box(40, 584 + dy, 440, 96, 24, MINT);
-        text(movieVisible ? "Hide Motion" : "Show Motion", 294, 632 + dy, 30, NAVY, 277);
+        String mediaAction = movieVisible ? "Hide Motion" : "Show Motion";
+        if (relay()) mediaAction = movieVisible ? "Hide window" : "Receive window";
+        text(mediaAction, 294, 632 + dy, 30, NAVY, 277);
         stroke(NAVY, 4);
         canvas.drawRoundRect(102, 614 + dy, 156, 650 + dy, 6, 6, paint);
-        line(126, 625 + dy, 136, 632 + dy); line(126, 639 + dy, 136, 632 + dy); line(126, 625 + dy, 126, 639 + dy);
+        if (relay()) {
+            line(129, 650 + dy, 129, 660 + dy);
+            line(113, 660 + dy, 145, 660 + dy);
+        } else {
+            line(126, 625 + dy, 136, 632 + dy);
+            line(126, 639 + dy, 136, 632 + dy);
+            line(126, 625 + dy, 126, 639 + dy);
+        }
 
         box(496, 584 + dy, 408, 96, 24, SLATE);
         text("Recenter", 728, 632 + dy, 30, PAPER, 238);
@@ -443,7 +499,7 @@ public final class RoomActivity extends NativeActivity {
         line(608, 608 + dy, 608, 621 + dy); line(608, 643 + dy, 608, 656 + dy);
 
         box(920, 584 + dy, 320, 96, 24, 0xff402a2b);
-        text(orbit ? "Exit Orbit" : "Exit Room", 1105, 632 + dy, 30, CORAL, 199);
+        text(relay() ? "Exit Relay" : orbit ? "Exit Orbit" : "Exit Room", 1105, 632 + dy, 30, CORAL, 199);
         stroke(CORAL, 5);
         line(966, 620 + dy, 990, 644 + dy); line(966, 644 + dy, 990, 620 + dy);
         targets.add(new Target(40, 584 + dy, 440, 96, 24, () -> 2));

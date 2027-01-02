@@ -14,6 +14,10 @@
 #include "drivers/quest/passthrough.hpp"
 #ifdef PTB_ORBIT
 #include "orbit_renderer.hpp"
+#ifdef PTB_RELAY
+#include "android/jpeg.hpp"
+#include "relay/presentation.hpp"
+#endif
 #endif
 #endif
 #include "hints.hpp"
@@ -71,6 +75,9 @@ struct Panel::Impl {
         orbit.reset();
     }
 #endif
+#ifdef PTB_RELAY
+    std::optional<relay::Presentation> relayView;
+#endif
     Workspace workspace;
     detail::Board board;
     detail::Passthrough room;
@@ -110,6 +117,9 @@ struct Panel::Impl {
                   std::span<const std::uint8_t> rgba);
     bool frame(std::span<const std::uint8_t> rgba, XrSwapchain target);
     ~Impl() {
+#ifdef PTB_RELAY
+        relayView.reset();
+#endif
         graphics.drain();
 #ifdef PTB_ROOM
 #ifdef PTB_ORBIT
@@ -181,7 +191,17 @@ Panel::Panel(void* vm, void* activity) : impl(std::make_unique<Impl>()) {
     impl->open(info);
 }
 
+#ifdef PTB_RELAY
+void Panel::startRelay(const char* filesDir) {
+    impl->relayView.emplace(filesDir ? filesDir : "", relay::decodeJpeg);
+    impl->workspace.setMediaShown(true);
+}
+#endif
+
 void Panel::setResumed(bool resumed) {
+#ifdef PTB_RELAY
+    if (impl->resumed && !resumed && impl->relayView) impl->relayView->stop();
+#endif
     impl->resumed = resumed;
     if (!resumed) impl->cancelInput();
 }
@@ -416,6 +436,10 @@ Panel::State Panel::poll() {
         const auto& change = reinterpret_cast<const XrEventDataSessionStateChanged&>(event);
         if (change.session != p.session) continue;
 #ifdef XR_USE_PLATFORM_ANDROID
+#ifdef PTB_RELAY
+        if (p.focused && change.state != XR_SESSION_STATE_FOCUSED && p.relayView)
+            p.relayView->stop();
+#endif
         p.focused = change.state == XR_SESSION_STATE_FOCUSED;
         if (!p.focused) p.cancelInput();
         p.visible = change.state == XR_SESSION_STATE_VISIBLE || change.state == XR_SESSION_STATE_FOCUSED;
@@ -469,12 +493,6 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
     XrFrameBeginInfo begin{XR_TYPE_FRAME_BEGIN_INFO};
     check(xrBeginFrame(session, &begin), "Begin frame");
 
-    const bool upload = frame.shouldRender && !rgba.empty();
-    if (upload) {
-        transfer(swapchain, images, rgba);
-        hasImage = true;
-    }
-
     XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
     quad.space = local;
     quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
@@ -485,6 +503,18 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
     room.setRunning(resumed && visible);
 #endif
     readControls(frame);
+#ifdef PTB_RELAY
+    // Only sample the receiver after processing Pause, Hide and focus changes.
+    // Replace stale pixels before adding any media layer to this frame.
+    auto& link = relayView.value();
+    const auto status = link.update(workspace.mediaShown(), resumed && focused && !workspace.exiting(),
+                                    workspace.media().paused(), relay::Presentation::Clock::now());
+    if (status == relay::View::hidden) workspace.setMediaShown(false);
+    if (frame.shouldRender && link.changed() && status != relay::View::hidden) {
+        if (status == relay::View::live) rgba = link.pixels();
+        else rgba = board.relayStatus(static_cast<int>(status));
+    }
+#endif
 #ifdef PTB_ROOM
     const auto& placement = workspace.active();
     XrCompositionLayerQuad menu{}, movie{}, watch{};
@@ -498,6 +528,11 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
     quad.size = {1.3f, 1.3f * height / width};
 #endif
 
+    const bool upload = frame.shouldRender && !rgba.empty();
+    if (upload) {
+        transfer(swapchain, images, rgba);
+        hasImage = true;
+    }
     XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
     end.displayTime = frame.predictedDisplayTime;
     end.environmentBlendMode = opaque;
@@ -630,6 +665,9 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
 #endif
     }
     check(xrEndFrame(session, &end), "Present panel");
+#ifdef PTB_RELAY
+    if (upload) link.submitted();
+#endif
     return upload;
 }
 

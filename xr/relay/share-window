@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MPL-2.0
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+set +x
+set -euo pipefail
+umask 077
+ulimit -c 0
+
+usage() {
+    cat <<'HELP'
+share-window [--test-card | --window]
+  --test-card  Send a test pattern without desktop access (default).
+  --window     Choose one window in the desktop picker. View only.
+Open Relay on the headset first. Use an already authorized ADB connection.
+For wireless use paired Wireless debugging. Legacy adb tcpip is unencrypted.
+Set ANDROID_SERIAL if several devices are connected. Press Ctrl+C to stop.
+HELP
+}
+fail() { echo "share-window: $*" >&2; exit 1; }
+
+if (( $# > 1 )); then usage >&2; exit 2; fi
+mode=--test-card
+if (( $# )); then mode=$1; fi
+case "$mode" in
+    --help) usage; exit 0 ;;
+    --test-card|--window) ;;
+    *) usage >&2; exit 2 ;;
+esac
+sender=$(dirname -- "$0")/ptb-send
+[[ -x $sender ]] || fail "Build ptb-send beside this script first."
+command -v adb >/dev/null || fail "Install android-tools for ADB."
+
+# get-serialno honors ANDROID_SERIAL and fails on ambiguous selections.
+serial=$(adb get-serialno) || fail "Select one headset with ANDROID_SERIAL."
+[[ -n $serial && $serial != unknown && $serial != *[[:space:]]* ]] || fail "No unique headset."
+device=(adb -s "$serial")
+[[ $("${device[@]}" get-state) == device ]] || fail "Authorize the headset in ADB first."
+
+unset record ticket
+record=$("${device[@]}" exec-out run-as io.github.homer1990.pastthebezel.relay cat files/ptb-relay) ||
+    fail "Cannot read the Relay session. Open the debug APK on the headset."
+[[ $record =~ ^(ptb\.relay\.[0-9a-f]{32})\ ([0-9a-f]{32})$ ]] ||
+    fail "No valid Relay session. Open the debug APK and check that run-as is available."
+remote=localabstract:${BASH_REMATCH[1]}
+ticket=${BASH_REMATCH[2]}
+unset record BASH_REMATCH
+
+dir=$(mktemp -d /tmp/ptb-relay.XXXXXXXXXX)
+socket=$dir/send
+local_name=localfilesystem:$socket
+forwarded=0
+child=
+cleanup() {
+    trap '' HUP INT TERM
+    if [[ -n $child ]]; then
+        kill -TERM "$child" 2>/dev/null || true
+        wait "$child" 2>/dev/null || true
+    fi
+    if (( forwarded )); then
+        "${device[@]}" forward --remove "$local_name" >/dev/null ||
+            echo "share-window: Could not remove the ADB forward. Check adb forward --list." >&2
+    fi
+    rm -f -- "$socket"
+    rmdir -- "$dir"
+}
+trap cleanup EXIT
+# Defer an interrupt until we know if the forward belongs to this process.
+interrupted=0
+trap 'interrupted=129' HUP
+trap 'interrupted=130' INT
+trap 'interrupted=143' TERM
+"${device[@]}" forward --no-rebind "$local_name" "$remote" >/dev/null ||
+    fail "Could not forward the Relay socket."
+forwarded=1
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+if (( interrupted )); then exit "$interrupted"; fi
+# Keep the session ticket out of the sender's command line and environment.
+printf '%s\n' "$ticket" | "$sender" "$mode" "$socket" &
+child=$!
+unset ticket
+status=0
+wait "$child" || status=$?
+child=
+exit "$status"

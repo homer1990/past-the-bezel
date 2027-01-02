@@ -21,6 +21,9 @@ public:
     Command select(int x, int y) override;
     std::span<const std::uint8_t> changes(bool room, bool media, bool follow, XrTime time,
                                           bool orbit = false, bool palm = false);
+#ifdef PTB_RELAY
+    std::span<const std::uint8_t> relayStatus(int status);
+#endif
     std::uint32_t page() const { return page_; }
 private:
     JNIEnv* env_{};
@@ -32,6 +35,9 @@ private:
     std::uint32_t page_{};
 #ifdef PTB_ORBIT
     jmethodID drawOrbit_{};
+#endif
+#ifdef PTB_RELAY
+    jmethodID status_{};
 #endif
     XrTime nextCheck_{};
     void require(bool ok, const char* message);

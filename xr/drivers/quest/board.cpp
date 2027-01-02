@@ -34,9 +34,25 @@ void Board::open(void* vm, void* activity) {
     drawOrbit_ = env_->GetMethodID(cls, "drawOrbit", "(Ljava/nio/ByteBuffer;ZZZZ)I");
     require(drawOrbit_, "No Orbit atlas painter");
 #endif
+#ifdef PTB_RELAY
+    status_ = env_->GetMethodID(cls, "drawRelayStatus", "(Ljava/nio/ByteBuffer;I)V");
+    require(status_, "No Relay status painter");
+#endif
     env_->DeleteLocalRef(cls);
     pixels_.resize(Panel::bytes);
 }
+
+#ifdef PTB_RELAY
+std::span<const std::uint8_t> Board::relayStatus(int status) {
+    // The status card is uploaded before changes() can reuse the scratch buffer.
+    auto bytes = env_->NewDirectByteBuffer(pixels_.data(), static_cast<jlong>(pixels_.size()));
+    require(bytes, "Cannot map Relay status pixels");
+    env_->CallVoidMethod(activity_, status_, bytes, status);
+    env_->DeleteLocalRef(bytes);
+    require(true, "Cannot draw Relay status");
+    return pixels_;
+}
+#endif
 
 Command Board::select(int x, int y) {
     int code = env_->CallIntMethod(activity_, select_, x, y);

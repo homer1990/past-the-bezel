@@ -26,6 +26,8 @@ class Workspace {
 public:
     void update(Input input, float seconds, Launcher& launcher);
     void cancel();
+    // External sources may open a panel on startup or retire it on expiry.
+    void setMediaShown(bool shown);
     const Placement& board() const { return board_; }
     const Placement& media() const { return media_; }
     const Placement& active() const { return mediaActive_ ? media_ : board_; }

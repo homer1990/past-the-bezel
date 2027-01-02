@@ -16,6 +16,7 @@
 namespace {
 constexpr auto tag = "PastTheBezel";
 
+#ifndef PTB_RELAY
 // One decoder and one Surface per visible interval. A failed video path
 // leaves the independent Vulkan card available for the rest of the launch.
 class Playback {
@@ -76,22 +77,28 @@ private:
     bool failed_ = false;
 };
 
+#endif
+
 void receiveEvent(android_app* app, int timeout) {
     android_poll_source* source = nullptr;
     ALooper_pollOnce(timeout, nullptr, nullptr, reinterpret_cast<void**>(&source));
     if (source) source->process(app, source);
 }
 
-bool showPanel(android_app* app, JNIEnv* env) {
+bool showPanel(android_app* app, [[maybe_unused]] JNIEnv* env) {
     while (!app->destroyRequested && (app->activityState != APP_CMD_RESUME || !app->window))
         receiveEvent(app, -1);
     if (app->destroyRequested) return false;
 
     ptb::Panel panel(app->activity->vm, app->activity->clazz);
+#ifdef PTB_RELAY
+    panel.startRelay(app->activity->internalDataPath);
+#else
     // Reverse destruction order also stops the decoder before xrEndSession
     // on errors and when NativeActivity is destroyed without a STOPPING event.
     Playback video(env, panel);
     auto card = ptb::testCard();
+#endif
     int delay = 0;
     while (!app->destroyRequested) {
         receiveEvent(app, delay);
@@ -105,12 +112,16 @@ bool showPanel(android_app* app, JNIEnv* env) {
             break;
         case ptb::Panel::State::running:
             delay = 0;
+#ifdef PTB_RELAY
+            panel.present();
+#else
             if (card.empty() && video.update(app)) {
                 panel.presentSurface();
             } else if (panel.present(card)) {
                 card.clear();
             }
             if (panel.requestedHome()) return true;
+#endif
             break;
         }
     }
