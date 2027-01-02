@@ -17,6 +17,42 @@ constexpr std::uint32_t exitPrompt = 0xffffffffu;
 constexpr float labelY = -76, labelZ = 28;
 constexpr int labelWidth = 256, labelHeight = 42;
 
+// Match the rounded targets drawn by RoomActivity for Reach, including
+// the gutters. The optional Close panels button is only known to the
+// painter, so keep ordinary ray dispatch there. Arrows always have a
+// target and the painter decides whether the page can change.
+struct Control {
+    int x, y, w, h, r;
+    bool contains(int px, int py) const {
+        const int dx = px - std::clamp(px, x+r, x+w-r);
+        const int dy = py - std::clamp(py, y+r, y+h-r);
+        return dx*dx + dy*dy <= r*r;
+    }
+};
+constexpr Control controls[] = {
+    {272,22,176,66,22}, {462,22,174,66,22}, {648,22,174,66,22},
+    {838,29,250,52,26}, {1100,22,140,66,22},
+    {40,110,179,66,20}, {231,110,148,66,20}, {391,110,164,66,20}, {567,110,125,66,20},
+    {934,110,88,66,20}, {1152,110,88,66,20},
+    {201,536,120,54,18}, {331,536,120,54,18},
+    {40,598,440,96,24}, {496,598,408,96,24}, {920,598,320,96,24},
+};
+constexpr Control prompt[] = {{302,376,326,100,26}, {652,376,326,100,26}};
+
+void snapControl(OrbitHit& hit, bool modal) {
+    const std::span<const Control> buttons = modal ? std::span<const Control>(prompt)
+                                                   : std::span<const Control>(controls);
+    int id = modal ? std::size(controls) : 0;
+    for (const auto& b : buttons) {
+        if (b.contains(hit.x, hit.y)) {
+            hit.control = id;
+            hit.snapPoint = Vec{b.x + b.w*.5f - 640, 360 - b.y - b.h*.5f, 0};
+            return;
+        }
+        ++id;
+    }
+}
+
 // The outside stations face inwards. Front and back rows have different
 // depths. Both drawing and picking use these exact same frames.
 struct Frame {
@@ -114,7 +150,7 @@ std::span<const OrbitVertex> OrbitScene::changes(int hovered) {
     return vertices_;
 }
 
-std::optional<OrbitHit> OrbitScene::hit(Vec eye, Vec d, int previousSlot) const {
+std::optional<OrbitHit> OrbitScene::hit(Vec eye, Vec d, int previousSlot, bool snap) const {
     if (!(eye.z > 0 && d.z < -.001f)) return {};
     std::optional<OrbitHit> best;
     auto at = [&](float t) -> Vec {
@@ -126,11 +162,12 @@ std::optional<OrbitHit> OrbitScene::hit(Vec eye, Vec d, int previousSlot) const 
     if (layout_ == exitPrompt) {
         if (x>=256 && x<1024 && y>=200 && y<520)
             best = OrbitHit{static_cast<int>(x),static_cast<int>(y),-1,t,flat,flat};
+        if (best && snap) snapControl(*best,true);
         return best;
     }
     if (x>=8 && x<1272 && ((y>=4 && y<187) || (y>=527 && y<712)))
         best = OrbitHit{static_cast<int>(x),static_cast<int>(y),-1,t,flat,flat};
-    auto stationHit = [&](int i, float margin) {
+    auto stationHit = [&](int i, float margin, float labelMargin) {
         if (kind(i)<0) return;
         const auto f = station(i);
         const auto p = f.local({eye.x-f.center.x, eye.y-f.center.y, eye.z-f.center.z});
@@ -143,6 +180,10 @@ std::optional<OrbitHit> OrbitScene::hit(Vec eye, Vec d, int previousSlot) const 
             const float r = plane > 0 ? plane : depth;
             const auto reference = f.point({p.x+r*v.x,p.y+r*v.y,0});
             best = OrbitHit{184+i%4*304,246+i/4*170,i,depth,at(depth),reference};
+            if (snap) {
+                best->snapPoint = f.point({0,0,58});
+                best->assisted = margin > 0;
+            }
         };
         // One forgiving ellipsoid per miniature, plus the nameplate. Empty
         // space between stations remains transparent to both eyes and hands.
@@ -159,13 +200,22 @@ std::optional<OrbitHit> OrbitScene::hit(Vec eye, Vec d, int previousSlot) const 
         if (disc>=0) pick(margin ? -B/A : (-B-std::sqrt(disc))/A);
         if (v.z >= -.001f) return;
         const float label = (labelZ-p.z)/v.z;
-        if (std::abs(p.x+label*v.x) < labelWidth*.5f+margin &&
-            std::abs(p.y+label*v.y-labelY) < labelHeight*.5f+margin) pick(label);
+        if (std::abs(p.x+label*v.x) < labelWidth*.5f+labelMargin &&
+            std::abs(p.y+label*v.y-labelY) < labelHeight*.5f+labelMargin) pick(label);
     };
-    for (int i=0; i<8; ++i) stationHit(i,0);
-    // A real contact anywhere on the page always wins, even if it is
-    // farther away than the release margin around the previous station.
-    if (!best && previousSlot >= 0 && previousSlot < 8) stationHit(previousSlot,14);
+    for (int i=0; i<8; ++i) stationHit(i,0,0);
+    // Prefer every real contact over a near miss, including a different
+    // model's label or a control behind the old station.
+    if (best) {
+        if (snap && best->slot < 0) snapControl(*best,false);
+        return best;
+    }
+    if (previousSlot >= 0 && previousSlot < 8)
+        stationHit(previousSlot,snap ? 23 : 14,14);
+    // Leave room between adjacent nameplates. Acquisition is deliberately
+    // narrower than release so small reversals do not chatter at the edge.
+    if (!best && snap)
+        for (int i=0; i<8; ++i) stationHit(i,13,7);
     return best;
 }
 } // namespace ptb

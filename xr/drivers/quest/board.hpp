@@ -26,6 +26,9 @@ public:
     std::span<const std::uint8_t> relayStatus(int status);
 #endif
     std::uint32_t page() const { return page_; }
+#ifdef PTB_ORBIT
+    bool spatialDataAllowed();
+#endif
 private:
     JNIEnv* env_{};
     jobject activity_{};

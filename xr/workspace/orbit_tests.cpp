@@ -101,6 +101,65 @@ void picking() {
     expect(footer && footer->slot==-1 && footer->x==1057 && footer->y==545, "Footer pixel mismatch");
     expect(first && first->slot==7 && first->distance<footer->distance, "Farther contact won");
 }
+
+void snapping() {
+    OrbitScene scene;
+    scene.page(shortcuts);
+    auto aim = [&](float x, float y, int previous=-1) {
+        return scene.hit({x,y,500},forward,previous,true);
+    };
+    auto same = [](XrVector3f a, XrVector3f b) {
+        return std::hypot(a.x-b.x,a.y-b.y,a.z-b.z)<.01f;
+    };
+    for (int i=0; i<8; ++i) {
+        const float x = (i%4-1.5f)*278, y = i<4 ? 108 : -47;
+        const auto strict = scene.hit({x+32,y,500},forward);
+        const auto model = aim(x+32,y);
+        const auto label = aim(x+75,y-76);
+        expect(strict && !strict->snapPoint && model && model->slot==i && !model->assisted &&
+               model->snapPoint && model->control==-1 && same(strict->point,model->point) &&
+               same(strict->reference,model->reference), "Snap altered real model contact");
+        expect(label && label->slot==i && label->snapPoint && !label->assisted &&
+               same(*model->snapPoint,*label->snapPoint) && model->snapPoint->z>label->point.z,
+               "Model and nameplate did not share a front marker");
+    }
+    const auto near = aim(-139+85,108);
+    const auto held = aim(-139+98,108,1);
+    expect(near && near->slot==1 && near->assisted && near->snapPoint &&
+           held && held->slot==1 && held->assisted && held->snapPoint &&
+           same(*near->snapPoint,*held->snapPoint), "Missing acquisition or release margin");
+    expect(!aim(-139+98,108) && !aim(-139+106,108,1) && !aim(0,108),
+           "Snap captured empty space");
+    const auto neighbor = aim(-139,23,5);
+    expect(neighbor && neighbor->slot==1 && !neighbor->assisted, "Snap stole a direct hit");
+    scene.page(0x87654301);
+    expect(!aim(-139,108,1), "Empty slot kept a snap target");
+
+    std::array<bool,100> used{};
+    auto control = [&](float x, float y) {
+        const auto hit = aim(x-640+12,360-y);
+        expect(hit && hit->slot==-1 && hit->control>=0 && hit->control<100 &&
+               !used[hit->control] && hit->snapPoint && !hit->assisted &&
+               same(*hit->snapPoint,{x-640,360-y,0}) && same(hit->point,hit->reference) &&
+               hit->x==static_cast<int>(x+12) && hit->y==static_cast<int>(y),
+               "Control identity, dispatched pixel or marker incorrect");
+        used[hit->control] = true;
+    };
+    for (float x : {360,549,735,963,1170}) control(x,55);
+    for (float x : {129.5f,305.f,473.f,629.5f,978.f,1196.f}) control(x,143);
+    for (float x : {261,391}) control(x,563);
+    for (float x : {260,700,1080}) control(x,646);
+    auto blank = [&](float x, float y) {
+        const auto hit = aim(x-640,360-y);
+        return hit && hit->slot==-1 && hit->control==-1 && !hit->snapPoint;
+    };
+    expect(blank(640,55) && blank(1100,22) && blank(817,143), "Gutter or hidden button snapped");
+    scene.page(0xffffffffu);
+    control(465,426);
+    control(815,426);
+    expect(blank(640,426) && blank(653,377) && blank(640,275), "Exit prompt expanded its actions");
+}
+
 void distantButtons() {
     struct Actions : Launcher {
         Command action = Command::redraw;
@@ -127,8 +186,9 @@ void distantButtons() {
     auto ray = space.board().offset(-417*space.board().width()/1280,108*space.board().width()/1280,1.1f);
     auto point = [&](float travel, int frames = 1) {
         auto aim = ray;
-        aim.position.z -= travel;
-        auto wrist = aim;
+        aim.position.z -= .30f*travel;
+        auto wrist = ray;
+        wrist.position.y -= .4f*travel;
         wrist.position.z += .16f;
         h.palmSample = Sample{Sample::point, aim, wrist};
         for (int i=0; i<frames; ++i) tick();
@@ -198,7 +258,9 @@ void closeWithPalm() {
     auto tick = [&] { space.update(in,.0125f,actions); };
     tick();
     auto spread = [&](float y) {
-        const XrPosef palm{{0,0,0,1}, {0,y,-.55f}};
+        // The wrist tilts down. Its normal would hit the launcher even
+        // while the hand visually covers the movie.
+        const XrPosef palm{{-.19f,0,0,.9817841f}, {0,y,-.55f}};
         const XrPosef wrist{{0,0,0,1}, {0,y-.05f,-.55f}};
         h.legacyPalm = Sample{Sample::spread,palm,palm};
         h.palmSample = Sample{Sample::open,palm,wrist};
@@ -217,8 +279,10 @@ void closeWithPalm() {
         expect(!scene.hit({0,280,1000},forward), "Header active behind exit prompt");
         for (int i=0; i<=25; ++i) {
             const float scale = space.board().width()/1280;
-            const auto pose = space.board().offset(x*scale,-66*scale,1.f-std::max(0,i-15)*.004f);
-            h.palmSample = Sample{Sample::point,pose,pose};
+            const auto travel = std::max(0,i-15)*.0014f;
+            const auto pose = space.board().offset(x*scale,-66*scale,1.f-travel);
+            const auto wrist = space.board().offset(x*scale,-66*scale-travel,1.15f);
+            h.palmSample = Sample{Sample::point,pose,wrist};
             tick();
         }
         release();
@@ -306,6 +370,7 @@ int main() {
     models();
     pageAndHover();
     picking();
+    snapping();
     rotatedLauncher();
     distantButtons();
     closeWithPalm();

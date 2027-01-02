@@ -29,6 +29,10 @@ struct OrbitHit {
     // Same ray on the station's centre plane. Use this for lateral motion
     // across a curved miniature and its label, and point for the cursor.
     XrVector3f reference{};
+    // Reach can show a stable target centre without moving the measured ray.
+    int control = -1;
+    std::optional<XrVector3f> snapPoint{};
+    bool assisted = false;
 };
 
 class OrbitScene {
@@ -38,7 +42,8 @@ public:
     std::uint32_t layout() const { return layout_; }
     std::span<const OrbitVertex> changes(int hovered);
     // Only pass a previous slot for the same hand and page.
-    std::optional<OrbitHit> hit(XrVector3f origin, XrVector3f direction, int previousSlot = -1) const;
+    std::optional<OrbitHit> hit(XrVector3f origin, XrVector3f direction, int previousSlot = -1,
+                                bool snap = false) const;
 private:
     int kind(int slot) const;
     std::uint32_t layout_ = 0;

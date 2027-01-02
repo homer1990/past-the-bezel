@@ -32,7 +32,7 @@ The Quest 3 tester confirmed that Trio’s windows appeared and could be moved. 
 
 ## Orbit and Room
 
-**Orbit Reach 0.14** is a Quest test build. The launcher contains eight 3D objects between two control bars. **Show Motion** adds a second window with an offline test clip. Follow starts off. The video, controls and launcher share depth testing in the stereo renderer.
+**Orbit Reach 0.15** is a Quest test build. The launcher contains eight 3D objects between two control bars. **Show Motion** adds a second window with an offline test clip. Follow starts off. The video, controls and launcher share depth testing in the stereo renderer.
 
 ![Orbit with sculpted shortcuts and the Files pedestal highlighted](../docs/quest-orbit.png)
 
@@ -45,16 +45,26 @@ Sign in to GitHub and download the `ptb-quest-orbit` artifact from the latest su
 ```sh
 sha256sum -c ptb-quest-orbit.apk.sha256 &&
 adb install ptb-quest-orbit.apk &&
-adb shell am start -n io.github.homer1990.pastthebezel.reach14/io.github.homer1990.pastthebezel.room.RoomActivity
+adb shell am start -n io.github.homer1990.pastthebezel.reach15/io.github.homer1990.pastthebezel.room.RoomActivity
 ```
 
-Open **Past the Bezel · Orbit Reach 0.14** in **Unknown Sources**. It installs alongside [Orbit Reach 0.13](https://github.com/homer1990/past-the-bezel/actions/runs/53249512642), [Orbit 0.11](https://github.com/homer1990/past-the-bezel/actions/runs/53234089324) and [Room 0.10](https://github.com/homer1990/past-the-bezel/actions/runs/53234089259). If the header says Room and shows a clock, the 3D renderer fell back. Check `adb logcat -d -s PastTheBezel | grep "Orbit unavailable"`.
+Open **Past the Bezel · Orbit Reach 0.15** in **Unknown Sources**. It installs alongside [Reach 0.14](https://github.com/homer1990/past-the-bezel/actions/runs/53251000445), [Orbit Reach 0.13](https://github.com/homer1990/past-the-bezel/actions/runs/53249512642), [Orbit 0.11](https://github.com/homer1990/past-the-bezel/actions/runs/53234089324) and [Room 0.10](https://github.com/homer1990/past-the-bezel/actions/runs/53234089259). If the header says Room and shows a clock, the 3D renderer fell back. Check `adb logcat -d -s PastTheBezel | grep "Orbit unavailable"`.
+
+### Placement near walls
+
+On a supported headset, allow the optional **Spatial data** prompt to try room depth. Declining keeps the normal launcher and hand controls. Orbit asks once per install. To change your choice later, adjust the app permission in the headset settings. The [Quest Depth API](https://developers.meta.com/vr/documentation/native/android/mobile-depth/) supplies stereo depth during focused passthrough. The app samples it locally and does not save or transmit a room map.
+
+1. Face a clear wall roughly a metre away and choose **Recenter**. With a stable depth reading, Orbit tries to leave about 12 cm between the new window and the wall. It keeps the window’s size and avoids moving the center closer than 50 cm.
+2. Move an already placed panel behind a broad obstacle. Its contents should give way to a hollow **aqua** frame for the launcher or **gold** for Motion and Relay. Buttons inside a hidden window are inactive.
+3. Point at a thick edge or corner. Once the ring grows, close your fist to retrieve the window. Keep holding to move it. If space is tight, pull the frame sideways into open space.
+
+This test checks 45 locations on each panel in both eyes. It responds to broad obstructions covering at least a third of the samples. Small objects and individual edges can still intersect a window. A brief loss of depth preserves the last outline. If depth stays unavailable, ordinary windows return. Test these behaviors on hardware before relying on them.
 
 ### Check pointing stability
 
 Aim near the edge of a model, move slowly down onto its name, then point at the neighboring model. The same base should stay lit on the model and label. A small margin keeps a selected model highlighted through a slight miss. A direct hit on another object always wins. Then open Motion and sweep from its picture to the launcher. Make a fist after the ring grows to grab the new window.
 
-The cursor follows the actual 3D surface. Orbit measures side-to-side pointing motion on a plane through each model in the launcher's coordinates. It smooths small changes in finger direction while keeping the fingertip and wrist positions for a poke unfiltered. A short gap in essential joint data freezes the previous pointer or grip for up to 80 ms. A tracking gap cannot start a press or grab.
+The ring snaps to the front of a model or the middle of a recognized control. Pointing in open space still lets you grab the launcher. The optional **Close panels** button uses the ordinary cursor. Orbit measures side-to-side pointing motion on a plane through each model in the launcher's coordinates. It smooths small changes in finger direction while keeping the fingertip and wrist positions for a poke unfiltered. A short gap in essential joint data freezes the previous pointer or grip for up to 80 ms. A tracking gap cannot start a press or grab.
 
 To check a stutter, keep pointing for at least five seconds and then run the following command.
 
@@ -62,22 +72,30 @@ To check a stutter, keep pointing for at least five seconds and then run the fol
 adb logcat -d -s PastTheBezel | grep 'Reach frames=' | tail -5
 ```
 
-Each line counts frames in a five-second interval. `longIntervals` counts gaps over 1.5 predicted display periods. `pointing` counts frames with a recognized pointing hand, `onModel` records frames with a model highlighted, `holding` counts active fist grabs and `frozen` counts frames held during brief tracking gaps. These counters contain no hand coordinates or app names. They do not measure display latency.
+To check whether depth started and which Motion path ran, use this command.
+
+```sh
+adb logcat -d -s PastTheBezel | grep -E 'Environment depth|Motion surface fallback|First H.264 frame|Orbit unavailable' | tail -10
+```
+
+Each `Reach` line counts frames in a five-second interval. `longIntervals` counts gaps over 1.5 predicted display periods. `pointing` counts frames with a recognized pointing hand, `onModel` records frames with a model highlighted, `holding` counts active fist grabs and `frozen` counts frames held during brief tracking gaps. These counters contain no hand coordinates or app names. They do not measure display latency.
 
 ### Hand controls
 
 | Reach gesture | Result |
 | --- | --- |
 | Extend the index and curl at least two other fingers. Aim at a model or button. | A mint ring appears. The model’s base lights up. |
-| Settle briefly, then push the whole pointing hand forward about 3–4 cm. | One press. Pull back about 2–3 cm and poke again to repeat from a distance. Try switching **Follow** on and off. Holding forward sends no repeats. The app launcher separately guards against duplicate launches for 650 ms. |
+| Start with a relaxed pointing finger. Let the ring settle, straighten the index a little and dip your wrist together. Keep your elbow still. | One press. Lift the wrist and relax the finger to repeat. Try switching **Follow** on and off. A rigid forward push sends no click. Holding a tap sends no repeats. The app launcher separately guards against duplicate launches for 650 ms. |
 | Wait for the ring to grow, then close into a fist. | The coral marker shows the center of the captured window. Move the fist, twist the forearm to roll or bend the wrist to tilt. Point again or open your hand to release. |
-| Face the window with an open palm, fingers up. Wait for the ring to grow and wipe down about 20 cm in half a second. | Motion or Relay closes its panel. A wipe on the launcher opens **Wanna exit?**. Poke **Stay** or **Exit**. The first target stays selected throughout the stroke. |
+| Cover the intended window with your open palm, fingers up and palm facing away. Wait for the ring above its top edge to grow and wipe down about 20 cm in half a second. | Motion or Relay closes its panel. A wipe on the launcher opens **Wanna exit?**. Poke **Stay** or **Exit**. The first target stays selected throughout the stroke. |
+
+The initial tap thresholds are 7 mm of added wrist-to-tip reach and 9 mm of downward wrist motion, with no required forward wrist travel. They are experimental. The tests use simulated joint sequences.
 
 **Reach** starts by default. Tap the mode button to cycle through **Palm**, **Pinch** and back to **Reach**. Palm uses an open palm to aim before closing the fist. In both one-handed modes, isolated index pinches can still click buttons on release. Pinch dragging, the middle-finger recenter gesture and wrist recall are disabled there. Select Pinch to restore the earlier two-hand controls for moving, sizing and rotating.
 
 **Align finger** and **Align palm** calibrate the current gesture. **Align cursor** adjusts the ordinary button pointer. Aim naturally at the dot in the top bar with the same hand for one steady second. A timeout keeps the previous setting. Each hand and aiming method has its own correction. Repeating calibration replaces that correction. **Recenter** clears the adjustments and arranges the windows again.
 
-The hand silhouette is estimated from tracked joints. Check fingers against both a bright video and the launcher. Walls and furniture do not occlude content. If the decoder falls back to a direct Android Surface, the video cannot use this hand mask. Higher-resolution text, mipmaps and up to 4× multisampling target shimmer. Image quality and performance still need a Quest check.
+The hand silhouette is estimated from tracked joints. Check fingers against both a bright video and the launcher. The room check works on whole windows. It does not mask individual pixels behind furniture. If the decoder falls back to a direct Android Surface, the video cannot use this hand mask. Higher-resolution text, mipmaps and up to 4× multisampling target shimmer. Image quality and performance still need a Quest check.
 
 **Headset removal.** Orbit Reach pauses its decoder on an OpenXR stop and waits for the headset to become ready again. Test by taking the headset off, putting it back on and checking the launcher pose. A runtime exit, session loss or destroyed Android activity can still end the app. If it disappears, `adb logcat -d -s PastTheBezel | tail -60` includes the OpenXR state transitions. Relay ends its share when it loses focus.
 
@@ -87,13 +105,13 @@ The hand silhouette is estimated from tracked joints. Check fingers against both
 
 The launcher and Motion belong to Past the Bezel. **Panels via Quest** launches an app through the system. **Panels via Room** can request up to two hosted 2D panels. Quest controls their placement and can decline a request. Launching another immersive app can interrupt this session. The Meta filter groups shortcuts and likely package names. It cannot verify publishers or make hidden apps visible.
 
-The APK requests hand tracking and window management. It uses compositor passthrough and has no camera, microphone or internet permission. Apps launched from it have their own permissions.
+The Orbit APK requests hand tracking, window management and optional spatial data for room depth. It uses compositor passthrough and has no camera, microphone or internet permission. Apps launched from it have their own permissions.
 
 ### Build and test
 
 The [portable workspace](workspace) handles geometry, picking and gestures. The [Quest driver](drivers/quest) supplies joint samples, Android app metadata and passthrough. Most of the implementation was AI-generated. Please distinguish desktop test results from headset observations in reports.
 
-With CMake, a C++20 compiler and OpenXR headers, run from the project root without a headset. These tests cover object shapes, labels, picking after rotation, hand preference, aiming offsets, remote pokes, fist grabs, downward wipes, hand masks, pixel conversion and the original workspace controls.
+With CMake, a C++20 compiler and OpenXR headers, run from the project root without a headset. These tests cover snapping, pointing after rotation, finger taps, fist grabs, downward wipes, hand masks, stereo depth, outline retrieval, pixel conversion and the original workspace controls.
 
 ```sh
 cmake -S xr/workspace -B build/orbit -DPTB_ORBIT=ON
@@ -247,20 +265,6 @@ Launch the app from Home to put it beside your other windows. Use the system bar
 Select **Open in 3D** to leave the Home window and start a fresh OpenXR session. The panel, buttons and pointer now share a single 3D pose. A mint ring marks a hit. During a grab the marker turns coral and shows the panel center. Grab the video with either hand or a controller. Release to leave the panel in place.
 
 Release the panel, then aim at **Center**, **Pause** / **Resume** or **Home** below the panel and pinch or squeeze the side grip to select it. **Home** closes the decoder and OpenXR session, then asks Horizon OS to reopen the Home window. The two players keep separate states. A 3D pose lasts for one session.
-
-### Check pointing stability
-
-Aim near the edge of a model, move slowly down onto its name, then point at the neighboring model. The same base should stay lit on the model and label. A small margin keeps a selected model highlighted through a slight miss. A direct hit on another object always wins. Then open Motion and sweep from its picture to the launcher. Make a fist after the ring grows to grab the new window.
-
-The cursor follows the actual 3D surface. Orbit measures side-to-side pointing motion on a plane through each model in the launcher's coordinates. It smooths small changes in finger direction while keeping the fingertip and wrist positions for a poke unfiltered. A short gap in essential joint data freezes the previous pointer or grip for up to 80 ms. A tracking gap cannot start a press or grab.
-
-To check a stutter, keep pointing for at least five seconds and then run the following command.
-
-```sh
-adb logcat -d -s PastTheBezel | grep 'Reach frames=' | tail -5
-```
-
-Each line counts frames in a five-second interval. `longIntervals` counts gaps over 1.5 predicted display periods. `pointing` counts frames with a recognized pointing hand, `onModel` records frames with a model highlighted, `holding` counts active fist grabs and `frozen` counts frames held during brief tracking gaps. These counters contain no hand coordinates or app names. They do not measure display latency.
 
 ### Hand controls
 

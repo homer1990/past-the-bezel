@@ -94,8 +94,9 @@ void poke() {
     Poke poke;
     int clicks = 0;
     for (int frame=0; frame<25; ++frame) {
-        const float travel = frame <= 10 ? 0 : .003f*(frame-10);
-        h.pose(1.8f,.85f,travel);
+        const float travel = frame <= 10 ? 0 : .001f*(frame-10);
+        h.pose(1.72f+travel/.08f,.85f);
+        h.wrist.y = -1.2f*travel;
         if (frame%2) {
             h.tips[3].reset();
             h.knuckles[3] = {};

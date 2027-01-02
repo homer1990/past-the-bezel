@@ -151,7 +151,7 @@ void PointingFilter::update(Input& input, float dt) {
 }
 
 bool PalmGrab::update(const Input& in, float dt, Placement& board, Placement* media,
-                      bool mediaFront, bool legacy) {
+                      bool mediaFront, bool legacy, bool retainTap) {
     dt = std::clamp(dt, 0.f, .05f);
     const auto ready = legacy ? Sample::spread : Sample::point;
     auto sampleFor = [legacy](const Hand& hand) -> const std::optional<Sample>& {
@@ -197,13 +197,18 @@ bool PalmGrab::update(const Input& in, float dt, Placement& board, Placement* me
         const auto& s = sampleFor(h);
         if (!s || s->shape != ready || h.center || h.grip.value_or(0) > .35f) return false;
         const int last = owner_ == id && layout == layout_ ? slot_ : -1;
-        const auto onMedia = media ? media->hit(s->aim, in.toolbar && !legacy) : std::nullopt;
-        const auto onBoard = board.hit(s->aim, false, onMedia ? -1 : last);
+        const auto onMedia = media ? media->hit(s->aim, in.toolbar && !legacy, -1, !legacy) : std::nullopt;
+        const auto onBoard = board.hit(s->aim, false, onMedia ? -1 : last, !legacy);
         // A visible surface wins over empty space between the models.
-        const bool movie = onMedia && (!onBoard || onMedia->distance < onBoard->distance ||
+        const bool movie = onMedia && (!onBoard || onBoard->assisted || onMedia->distance < onBoard->distance ||
                                       (onMedia->distance == onBoard->distance && mediaFront));
         const auto& hit = movie ? onMedia : onBoard;
-        const auto contact = hit ? hit : board.flatHit(s->aim, false);
+        if (retainTap && owner_ == id && layout == layout_ && (!hit ||
+            (movie == media_ && !hit->snapPoint && hit->target == Placement::Target::panel))) {
+            const auto& prior = (media_ ? *media : board).point_;
+            if (prior && prior->snapPoint) return true;
+        }
+        const auto contact = hit || board.room_.outlined ? hit : board.flatHit(s->aim, false);
         if (!contact) return false;
         clear();
         if (owner_ != id || media_ != movie || layout_ != layout) dwell_ = 0;
@@ -223,7 +228,12 @@ bool PalmGrab::update(const Input& in, float dt, Placement& board, Placement* me
         const auto o = s->aim.position;
         const auto d = rotate(s->aim.orientation, forward);
         const float t = std::max(0.f, contact->distance-.003f);
-        pointer_ = XrPosef{target.pose().orientation, {o.x+t*d.x, o.y+t*d.y, o.z+t*d.z}};
+        rawContact_ = {o.x+t*d.x, o.y+t*d.y, o.z+t*d.z};
+        pointer_ = XrPosef{target.pose().orientation, rawContact_};
+        if (contact->snapPoint) {
+            const auto p = *contact->snapPoint;
+            pointer_ = target.offset(p.x, p.y, p.z+.003f);
+        }
         return true;
     };
     const int preferred = board.preferred_;
@@ -256,6 +266,8 @@ bool PalmGrab::update(const Input& in, float dt, Placement& board, Placement* me
             return true;
         }
         if (sample->shape != Sample::fist) return true;
+        if (target.room_.outlined) target.bringForward(in.head->position);
+        target.room_.initial = false;
         handStart_ = hand;
         panelStart_ = target.pose();
         if (!legacy)

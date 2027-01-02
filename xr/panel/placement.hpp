@@ -80,14 +80,22 @@ private:
         std::optional<XrVector3f> contact{};
         int slot = -1;
         XrVector3f reference{}; // Local metres on a stable plane through the target
+        int control = -1;
+        std::optional<XrVector3f> snapPoint{};
+        bool assisted = false;
 #endif
     };
 #ifdef PTB_ORBIT
     const OrbitScene* orbit_ = nullptr;
+    struct RoomState {
+        bool outlined = false, initial = true;
+        float blocked = 0, clear = 0, missing = 0, scale = 1;
+    } room_;
+    bool bringForward(XrVector3f head, bool keepRow = false);
     int cursorHand_ = 1; // May temporarily differ from the last deliberate input.
 #endif
     std::optional<Hit> flatHit(const XrPosef& aim, bool toolbar) const;
-    std::optional<Hit> hit(const XrPosef& aim, bool toolbar, int previousSlot = -1) const;
+    std::optional<Hit> hit(const XrPosef& aim, bool toolbar, int previousSlot = -1, bool snap = false) const;
     void recenter(const XrPosef& head);
     void moveHands(const Input& input, bool secondPressed);
     void adjust(XrVector2f stick, float dt, const std::optional<XrPosef>& head);

@@ -77,6 +77,28 @@ public final class RoomActivity extends NativeActivity {
     private int serial;
     private record Notice(String text, long until) {}
     private volatile Notice notice;
+    private static final String SCENE = "com.oculus.permission.USE_SCENE";
+    private boolean checkedDepth; // OpenXR thread only
+
+    // Called only for a focused passthrough session with the depth extension.
+    // Declining the prompt leaves all standard controls available.
+    public boolean spatialDataAllowed() {
+        if (checkSelfPermission(SCENE) == PackageManager.PERMISSION_GRANTED) return true;
+        if (!checkedDepth && resumed) {
+            checkedDepth = true;
+            runOnUiThread(() -> {
+                var prefs = getPreferences(MODE_PRIVATE);
+                if (!resumed || prefs.getBoolean("askedForDepth", false)) return;
+                prefs.edit().putBoolean("askedForDepth", true).apply();
+                try {
+                    requestPermissions(new String[]{SCENE}, 15);
+                } catch (RuntimeException unavailable) {
+                    notifyBoard("Room depth unavailable. Hand controls still work.");
+                }
+            });
+        }
+        return false;
+    }
 
     @Override protected void onResume() {
         super.onResume();
@@ -526,7 +548,7 @@ public final class RoomActivity extends NativeActivity {
                 : hostPanels ? "Room can request up to two hosted panels." : "Meta controls Quest windows. Room can’t save their positions.";
         if (relay()) hint = movieVisible ? "Hide the window to end sharing." : "Open the receiver before sharing a window.";
         if (mode == 2) hint = "Spread your fingers, face the panel, then close and twist.";
-        if (mode == 1) hint = "Point and poke to select. Close your fist to move and twist.";
+        if (mode == 1) hint = "Point, extend your finger and dip your wrist. Fist to move.";
         if (aim > 0) {
             hint = switch (aim) {
                 case 5 -> "Aim aligned. Recenter clears all adjustments.";

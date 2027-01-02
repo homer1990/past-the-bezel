@@ -54,6 +54,18 @@ std::span<const std::uint8_t> Board::relayStatus(int status) {
 }
 #endif
 
+#ifdef PTB_ORBIT
+bool Board::spatialDataAllowed() {
+    auto cls = env_->GetObjectClass(activity_);
+    auto method = cls ? env_->GetMethodID(cls,"spatialDataAllowed","()Z") : nullptr;
+    if (cls) env_->DeleteLocalRef(cls);
+    const bool allowed = method && env_->CallBooleanMethod(activity_,method);
+    if (!env_->ExceptionCheck()) return allowed;
+    env_->ExceptionClear();
+    return false;
+}
+#endif
+
 Command Board::select(int x, int y) {
     int code = env_->CallIntMethod(activity_, select_, x, y);
     require(code >= 0 && code <= (orbit_ ? 10 : 5), "Invalid Room command");

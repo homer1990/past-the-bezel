@@ -46,7 +46,7 @@ jobs:
           tools="$ANDROID_HOME/build-tools/35.0.0"
           "$tools/apksigner" verify --verbose "$apk"
           "$tools/aapt" dump badging "$apk" > ../badging.txt
-          grep -F "package: name='io.github.homer1990.pastthebezel.reach14'" ../badging.txt
+          grep -F "package: name='io.github.homer1990.pastthebezel.reach15'" ../badging.txt
           grep -F "launchable-activity: name='io.github.homer1990.pastthebezel.room.RoomActivity'" ../badging.txt
           "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > ../manifest.txt
           grep -F 'com.oculus.intent.category.2D' ../manifest.txt
@@ -59,6 +59,7 @@ jobs:
           "$tools/aapt" dump permissions "$apk" > permissions.txt
           cat permissions.txt
           grep -F com.oculus.permission.HAND_TRACKING permissions.txt
+          grep -F com.oculus.permission.USE_SCENE permissions.txt
           grep -F MANAGE_APP_VOLUMETRIC_WINDOWS permissions.txt
           if grep -E 'INTERNET|CAMERA|RECORD_AUDIO|QUERY_ALL_PACKAGES|BOOT_COMPLETED' permissions.txt; then exit 1; fi
           unzip -t "$apk" lib/arm64-v8a/libptb_card.so

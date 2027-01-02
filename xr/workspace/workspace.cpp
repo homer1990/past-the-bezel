@@ -4,6 +4,9 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 #include "workspace.hpp"
+#ifdef PTB_ORBIT
+#include "room_depth.hpp"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -126,6 +129,56 @@ bool Workspace::recall(const Input& in) {
 }
 
 #ifdef PTB_ORBIT
+void Workspace::observeRoom(const RoomDepth* depth, float dt) {
+    // Use the head position at capture. An occasional unknown sample
+    // must not toggle the frame. Never chase a hand or move a placed window.
+    const float step = std::clamp(dt,0.f,.04f);
+    XrVector3f head{};
+    if (depth) {
+        const auto l = depth->views[0].pose.position, r = depth->views[1].pose.position;
+        head = {(l.x+r.x)/2,(l.y+r.y)/2,(l.z+r.z)/2};
+    }
+    auto observe = [&](Placement& panel, bool movie) {
+        auto& state = panel.room_;
+        const bool was = state.outlined;
+        const bool held = panel.grabbed() || (palm_.holding() && palm_.mediaActive()==movie);
+        bool moved = false;
+        if (!passthrough_ || !board_.orbit_ || confirming_ ||
+            (movie && !mediaShown_) || alignment_.display() != AimDisplay::idle) {
+            state.outlined = false;
+            state.blocked = state.clear = 0;
+        } else if (auto wall = depth ? obstruction(*depth,panel.pose(),panel.width(),head) : std::nullopt) {
+            state.missing = 0;
+            if (wall->blocked) {
+                state.clear = 0;
+                state.scale = wall->scale;
+                state.blocked += step;
+                if (state.blocked >= .10f) {
+                    if (state.initial && !held) moved = panel.bringForward(head,mediaShown_);
+                    state.initial = false;
+                    state.outlined = !moved;
+                }
+            } else {
+                state.blocked = 0;
+                state.clear += step;
+                if (state.clear >= .10f) {
+                    state.initial = state.outlined = false;
+                    state.scale = 1;
+                }
+            }
+        } else if ((state.missing += step) > .35f) {
+            state.outlined = false;
+            state.blocked = state.clear = 0;
+        }
+        if (was != state.outlined || moved) {
+            // No old click, wipe or half-closed fist may cross the change.
+            if (!held && !palm_.holding() && !board_.grabbed() && !media_.grabbed()) clearGestures();
+        }
+    };
+    observe(board_,false);
+    observe(media_,true);
+}
+
 // These modes reserve motion for the fist, starting before dwell. A
 // provisional pinch becomes one UI click only on a clean release. A curl,
 // loss of aim or a second pinching finger permanently vetoes that press.
@@ -237,9 +290,16 @@ bool Workspace::wipe(const Input& in, float dt) {
             + (2*(q.x*q.x+q.y*q.y)-1)*(p.z-eye.z);
         if (h.wipeKnuckle->y < wrist.y+.025f || outward < .55f*distance(p,eye)) continue;
         if (!wipe_.armed()) {
-            auto board = board_.hit(palm, false);
-            if (!board) board = board_.flatHit(palm, false);
-            const auto media = mediaShown_ ? media_.hit(palm, false) : std::nullopt;
+            // Choose the window visually covered by the open hand. Its
+            // surface normal can point at an entirely different window.
+            const float dx = p.x-eye.x, dy = p.y-eye.y, dz = p.z-eye.z;
+            const float w = distance(p,eye)-dz;
+            const float norm = std::hypot(dx,dy,w);
+            if (!(norm > .001f)) continue;
+            const XrPosef sight{{dy/norm,-dx/norm,0,w/norm},eye};
+            auto board = boardOutline() ? std::nullopt : board_.hit(sight, false);
+            if (!board && !boardOutline()) board = board_.flatHit(sight, false);
+            const auto media = mediaShown_ && !mediaOutline() ? media_.hit(sight, false) : std::nullopt;
             if (!board && !media) continue;
             const bool movie = media && (!board || media->distance < board->distance ||
                                (media->distance == board->distance && mediaFront_));
@@ -247,9 +307,8 @@ bool Workspace::wipe(const Input& in, float dt) {
             wipeHand_ = id;
             wipeMedia_ = movie;
             const auto& panel = movie ? media_ : board_;
-            const float t = (movie ? media : board)->distance - .003f;
-            wipePointer_ = XrPosef{panel.pose().orientation,
-                {p.x-2*t*(q.x*q.z+q.w*q.y), p.y-2*t*(q.y*q.z-q.w*q.x), p.z+t*(2*(q.x*q.x+q.y*q.y)-1)}};
+            // Keep the growing indicator clear of the palm silhouette.
+            wipePointer_ = panel.offset(0,panel.height()*.54f,.003f);
         }
         // Freeze the target as soon as the ring grows. A wipe may travel
         // across the other window or leave both rectangles before release.
@@ -271,8 +330,7 @@ bool Workspace::wipe(const Input& in, float dt) {
 }
 
 void Workspace::point(const Input& in, float dt, Launcher& launcher) {
-    // All distances are measured at the hand. A far button takes the same
-    // short forward stroke as a near one. Only the captured ray may press.
+    // Measure the finger against its own wrist, independently of snap distance.
     const int hand = palm_.owner();
     if (mode_ != GrabMode::reach || hand < 0 || !palm_.pointer() || palm_.holding() || palm_.uncertain()) {
         poke_.cancel();
@@ -285,17 +343,19 @@ void Workspace::point(const Input& in, float dt, Launcher& launcher) {
     }
     auto& surface = mediaActive_ ? media_ : board_;
     const auto& hit = surface.point_;
-    if (!hit || (mediaActive_ && hit->target == Placement::Target::panel)) {
+    if (surface.room_.outlined || !hit || (mediaActive_ && hit->target == Placement::Target::panel)) {
         poke_.cancel();
         return;
     }
-    const int target = mediaActive_ ? 10 + static_cast<int>(hit->target) : hit->slot;
+    // Keep distinct button identities even when adjacent on the same bar.
+    const int target = mediaActive_ ? 10 + static_cast<int>(hit->target) :
+                       hit->control >= 0 ? 100 + hit->control : hit->slot;
     if (target != pokeTarget_) poke_.cancel();
     pokeTarget_ = target;
     const XrVector3f reference = hit->contact ? hit->reference :
         XrVector3f{hit->u*surface.width(), hit->v*surface.height(), 0};
-    if (!poke_.update(hand, sample->aim, sample->grip.position, palm_.pointer()->position,
-                      dt, reference)) return;
+    if (!poke_.update(hand, sample->aim, sample->grip.position, palm_.rawContact(),
+                      dt, reference, hit->snapPoint.has_value())) return;
     board_.preferred_ = media_.preferred_ = hand;
     flash_ = .105f;
     if (!mediaActive_) {
@@ -338,8 +398,15 @@ void Workspace::update(Input in, float dt, Launcher& launcher) {
     }
     if (mode_ == GrabMode::reach) pointing_.update(in, dt);
     if (mode_ != GrabMode::pinch) buttonsOnly(in);
+    bool retainTap = false;
+    if (mode_ == GrabMode::reach && palm_.owner() >= 0) {
+        const auto& sample = in.hands[palm_.owner()].palmSample;
+        retainTap = sample && sample->shape == Hand::PalmSample::point &&
+            poke_.retain(palm_.owner(), sample->aim, sample->grip.position);
+    }
     if (mode_ != GrabMode::pinch && !board_.grabbed() && !media_.grabbed() &&
-        palm_.update(in, dt, board_, mediaShown_ && !confirming_ ? &media_ : nullptr, mediaFront_, mode_ == GrabMode::palm)) {
+        palm_.update(in, dt, board_, mediaShown_ && !confirming_ ? &media_ : nullptr,
+                     mediaFront_, mode_ == GrabMode::palm, retainTap)) {
         clearWipe();
         taps_ = {};
         mediaActive_ = palm_.mediaActive();
@@ -404,6 +471,12 @@ void Workspace::update(Input in, float dt, Launcher& launcher) {
         mediaActive_ = mediaFront_ = false;
         media_.cancelGrab();
         if (captured) return;
+#ifdef PTB_ORBIT
+        if (boardOutline()) {
+            if (mode_ != GrabMode::pinch) board_.cancelGrab();
+            return;
+        }
+#endif
         const auto& hit = *board_.point_;
         const auto action = launcher.select(pixel(hit.u + .5f, 1280), pixel(.5f - hit.v, 720));
         if (action == Command::drag) {

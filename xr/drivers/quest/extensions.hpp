@@ -12,6 +12,9 @@ namespace ptb::detail {
 
 struct Extensions {
     bool hands = false, room = false;
+#ifdef PTB_ORBIT
+    bool depth = false;
+#endif
     void append(std::vector<const char*>& names, const auto& supports) {
         hands = supports(XR_EXT_HAND_TRACKING_EXTENSION_NAME) &&
                 supports(XR_FB_HAND_TRACKING_AIM_EXTENSION_NAME);
@@ -22,6 +25,10 @@ struct Extensions {
 #ifdef PTB_ROOM
         room = supports(XR_FB_PASSTHROUGH_EXTENSION_NAME);
         if (room) names.push_back(XR_FB_PASSTHROUGH_EXTENSION_NAME);
+#ifdef PTB_ORBIT
+        depth = room && supports(XR_META_ENVIRONMENT_DEPTH_EXTENSION_NAME);
+        if (depth) names.push_back(XR_META_ENVIRONMENT_DEPTH_EXTENSION_NAME);
+#endif
 #endif
     }
 };

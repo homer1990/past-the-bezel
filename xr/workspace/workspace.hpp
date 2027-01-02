@@ -14,6 +14,7 @@
 #endif
 
 namespace ptb {
+struct RoomDepth;
 
 // Board content and app activation are supplied by the device driver.
 // x,y refer to top-left-origin pixels on the launcher's 1280 × 720 surface.
@@ -53,6 +54,9 @@ public:
         return !mediaActive_ && !board_.grabbed() && board_.point_ ? board_.point_->slot : -1;
     }
     bool passthrough() const { return passthrough_; }
+    void observeRoom(const RoomDepth* depth, float seconds);
+    bool boardOutline() const { return board_.room_.outlined; }
+    bool mediaOutline() const { return mediaShown_ && media_.room_.outlined; }
     bool confirming() const { return confirming_; }
     AimDisplay aimDisplay() const { return confirming_ ? AimDisplay::confirmExit : alignment_.display(); }
     GrabMode mode() const { return mode_; }

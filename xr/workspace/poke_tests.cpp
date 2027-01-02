@@ -22,22 +22,21 @@ struct Hand {
     Hand(int hz, int hand, float range = 1.f)
         : dt(1.f/hz), yaw(hand ? .75f : -.75f), distance(range), side(hand) {}
 
-    void point(float tip, float wrist, float lateral = 0, float jitter = 0) {
+    void point(float extension, float dip, float arm=0, float jitter=0, float lateral=0) {
         const float c = std::cos(yaw), s = std::sin(yaw), a = yaw + jitter;
-        auto at = [&](float travel) -> XrVector3f {
-            return {lateral*c - travel*s, .08f, -.4f - travel*c - lateral*s};
+        auto at = [&](float travel, float y) -> XrVector3f {
+            return {lateral*c - travel*s, y, -.4f - travel*c - lateral*s};
         };
-        const XrPosef aim{{0, std::sin(a/2), 0, std::cos(a/2)}, at(tip)};
-        // Intersect a panel perpendicular to the original pointing direction.
-        const float ray = (distance-tip)/std::cos(jitter);
-        const XrVector3f contact{aim.position.x - ray*std::sin(a), .08f, aim.position.z - ray*std::cos(a)};
-        if (poke.update(side, aim, at(wrist-.17f), contact, dt)) ++clicks;
+        const XrPosef aim{{0, std::sin(a/2), 0, std::cos(a/2)}, at(arm+extension, -.3f*dip)};
+        const float ray = (distance-arm-extension)/std::cos(jitter);
+        const XrVector3f contact{aim.position.x - ray*std::sin(a), aim.position.y, aim.position.z - ray*std::cos(a)};
+        if (poke.update(side, aim, at(arm-.15f,-dip), contact, dt)) ++clicks;
     }
-    void stroke(float start, float end, float seconds, float jitter = 0) {
+    void stroke(float start, float end, float seconds) {
         const int steps = int(std::ceil(seconds/dt));
         for (int i=1; i<=steps; ++i) {
             const float p = start + (end-start)*i/steps;
-            point(p, p, 0, i%2 ? jitter : -jitter);
+            point(.011f*p, .015f*p, 0, i%2 ? .009f : -.009f);
         }
     }
     void settle() { stroke(0,0,.16f); }
@@ -46,48 +45,51 @@ struct Hand {
 void repeated(int hz, int side, float range) {
     Hand h(hz, side, range);
     h.settle();
-    h.stroke(0,.048f,.13f,.012f);
-    h.stroke(.048f,.051f,.4f);
-    h.stroke(.051f,.043f,.07f);
-    h.stroke(.043f,.062f,.09f);
-    expect(h.clicks == 1, "Overshoot, hold or small recoil repeated a press");
+    h.stroke(0,1,.12f);
+    h.stroke(1,1,.45f);
+    h.stroke(1,.8f,.07f);
+    h.stroke(.8f,1,.09f);
+    expect(h.clicks == 1, "Held tap or small recoil repeated a press");
     for (int i=0; i<5; ++i) {
-        h.stroke(.062f,.040f,.075f,.012f);
-        h.stroke(.040f,.062f,.075f,.012f);
-        expect(h.clicks == i+2, "Missed a short repeat at a distance");
+        h.stroke(1,0,.09f);
+        h.stroke(0,1,.09f);
+        expect(h.clicks == i+2, "Missed a repeated finger tap at a distance");
     }
 }
 
-void rejection() {
-    Hand creep(90,1);
-    creep.settle();
-    creep.stroke(0,.09f,2);
-    expect(!creep.clicks, "Slow reach fired");
-
-    Hand lateral(90,0), curl(90,0), bend(90,0), jump(90,1);
-    for (auto* h : {&lateral,&curl,&bend,&jump}) h->settle();
-    for (int i=0; i<14; ++i) {
-        const float d = .003f*i;
-        lateral.point(d,d,d);
-        curl.point(-d,d);
-        bend.point(d,0);
-        jump.point(d,d,0,.18f);
+void rejection(int hz) {
+    Hand creep(hz,1), arm(hz,1), lift(hz,0), extension(hz,0), dip(hz,0), jump(hz,1),
+         turn(hz,0), side(hz,0), rigid(hz,1);
+    for (auto h : {&creep,&arm,&lift,&extension,&dip,&jump,&turn,&side,&rigid}) h->settle();
+    creep.stroke(0,1,.8f);
+    jump.point(.012f,.02f);
+    jump.stroke(1,1,.14f);
+    int steps = int(std::ceil(.12f*hz));
+    for (int i=1; i<=steps; ++i) {
+        float p = float(i)/steps;
+        arm.point(0,0,.06f*p);
+        lift.point(.012f*p,-.015f*p);
+        extension.point(.012f*p,0);
+        dip.point(0,.02f*p);
+        turn.point(.012f*p,.014f*p,0,.23f*p);
+        side.point(.012f*p,.014f*p,0,0,.08f*p);
+        rigid.point(0,.022f*p,.026f*p);
     }
-    expect(!lateral.clicks && !curl.clicks && !bend.clicks && !jump.clicks,
-           "Sideways travel, curling, finger extension or aim jump fired");
+    for (auto h : {&creep,&arm,&lift,&extension,&dip,&jump,&turn,&side,&rigid})
+        expect(!h->clicks, "Unexpected click from a rigid hand, isolated motion, drift or jump");
 
-    Hand missed(90,1), switched(90,0);
+    Hand missed(hz,1), switched(hz,0);
     for (auto* h : {&missed,&switched}) {
         h->settle();
-        h->stroke(0,.022f,.07f);
+        h->stroke(0,.48f,.05f);
     }
     missed.poke.cancel();
     switched.side = 1;
     for (auto* h : {&missed,&switched}) {
-        h->stroke(.022f,.055f,.1f);
+        h->stroke(.48f,1,.06f);
         expect(!h->clicks, "Press continued after missing target or switching hands");
-        h->stroke(.055f,.055f,.18f);
-        h->stroke(.055f,.095f,.12f);
+        h->settle();
+        h->stroke(0,1,.12f);
         expect(h->clicks == 1, "Failed to settle after reacquisition");
     }
 }
@@ -97,7 +99,7 @@ int main() {
     for (int hz : {30,60,72,90,120}) {
         repeated(hz, 0, .35f);
         repeated(hz, 1, 4.f);
+        rejection(hz);
     }
-    rejection();
-    std::cout << "PASS Reach poke, rapid repeats, range, jitter, both hands and cancellation\n";
+    std::cout << "PASS finger and wrist taps, repeats, arm rejection, range and cancellation\n";
 }

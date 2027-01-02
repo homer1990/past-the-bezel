@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <optional>
 #include <vector>
 
 namespace ptb {
@@ -78,12 +79,38 @@ struct Panel::Impl {
     } stats;
     std::vector<OrbitVertex> handMask;
     bool needHints = true, singleHandHints = false;
+    detail::EnvironmentDepth depth;
+    XrSystemId roomSystem{};
+    XrTime nextPermissionCheck{};
+    bool depthAllowed = false, triedDepth = false;
     std::optional<detail::OrbitRenderer> orbit;
+    void stopDepth() {
+        depth.setRunning(false);
+        nextPermissionCheck = 0;
+        depthAllowed = false;
+    }
+    void updateDepth(XrTime time) {
+        if (!orbit || !extensions.depth || !resumed || !focused || !room.layer() ||
+            !workspace.passthrough()) {
+            stopDepth();
+            return;
+        }
+        if (time >= nextPermissionCheck) {
+            nextPermissionCheck = time + 500'000'000;
+            depthAllowed = board.spatialDataAllowed();
+            if (depthAllowed && !triedDepth) {
+                triedDepth = true;
+                depth.open(instance,roomSystem,session,hands.has_value());
+            }
+        }
+        depth.setRunning(depthAllowed && depth.available());
+    }
     void flatLauncher(const std::exception& error) {
         __android_log_print(ANDROID_LOG_WARN, "PastTheBezel", "Orbit unavailable, using Room: %s", error.what());
         graphics.drain();
         workspace.setOrbit(nullptr);
         orbit.reset();
+        depth.close();
     }
 #endif
 #ifdef PTB_RELAY
@@ -100,6 +127,7 @@ struct Panel::Impl {
     void cancelInput() {
 #ifdef PTB_ORBIT
         stats = {};
+        stopDepth();
 #endif
         if (hands) hands->cancel();
 #ifdef PTB_ROOM
@@ -114,12 +142,14 @@ struct Panel::Impl {
     std::uint32_t maxLayers = 0;
     XrSwapchain hints{};
     std::vector<XrSwapchainImageVulkan2KHR> hintImages;
+    std::optional<bool> nativeSingleHandHints;
     void readControls(const XrFrameState& frame);
     void openControls(XrSystemId system);
     void dropHints() {
         if (hints) xrDestroySwapchain(hints);
         hints = XR_NULL_HANDLE;
         hintImages.clear();
+        nativeSingleHandHints.reset();
     }
     bool surfaceSupported = false;
     XrSwapchain surfaceSwapchain{};
@@ -138,6 +168,7 @@ struct Panel::Impl {
 #ifdef PTB_ROOM
 #ifdef PTB_ORBIT
         orbit.reset();
+        depth.close();
 #endif
         room.close();
         if (launcher) xrDestroySwapchain(launcher);
@@ -296,7 +327,7 @@ void Panel::Impl::readControls(const XrFrameState& frame) {
         if (input) {
             if (view) input->head = detail::locateTracked(view, local, time);
             if (hands) hands->read(*input, local, time);
-            input->toolbar = hints && hintImages.empty();
+            input->toolbar = hints && nativeSingleHandHints.has_value();
             auto period = frame.predictedDisplayPeriod;
 #ifdef PTB_ORBIT
             if (orbit) {
@@ -438,6 +469,7 @@ void Panel::Impl::open(XrInstanceCreateInfo& info) {
     openControls(system);
 #ifdef PTB_ORBIT
     try {
+        roomSystem = system;
         orbit.emplace().open(binding, instance, system, session, format);
         workspace.setOrbit(&scene);
     } catch (const std::exception& error) {
@@ -643,6 +675,9 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
         bool showMovie = workspace.mediaShown();
 #ifdef PTB_ORBIT
         if (workspace.confirming()) showMovie = false;
+        const bool mediaFrame = showMovie && workspace.mediaOutline();
+        if (mediaFrame) showMovie = false;
+        updateDepth(frame.predictedDisplayTime);
 #endif
         if (showMovie && !workspace.mediaOnTop()) add(movie);
         add(menu);
@@ -651,10 +686,17 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
         add(quad);
 #endif
 #ifdef XR_USE_PLATFORM_ANDROID
-        if (hints && !hintImages.empty()) {
+        // A direct Android Surface uses the native strip. The stereo pass
+        // owns a separate atlas, so defer native mode changes until needed.
+        bool nativeSingle = false;
+#ifdef PTB_ORBIT
+        if (orbit) nativeSingle = target != swapchain ? workspace.mode() != GrabMode::pinch
+                                                      : nativeSingleHandHints.value_or(false);
+#endif
+        if (hints && nativeSingleHandHints != nativeSingle) {
             try {
-                transfer(hints, hintImages, hintAtlas());
-                hintImages.clear(); // Keep using the last released image.
+                transfer(hints, hintImages, hintAtlas(nativeSingle));
+                nativeSingleHandHints = nativeSingle;
             } catch (const std::exception& error) {
                 dropHints();
                 __android_log_print(ANDROID_LOG_WARN, "PastTheBezel", "Hints unavailable: %s", error.what());
@@ -683,8 +725,12 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
 #endif
             const std::uint32_t needed = handle || cursor ? 1u : 0u;
 #ifdef PTB_ROOM
-            const bool showStrip = editing || (&placement == &workspace.media() &&
-                maxLayers >= (background ? 5u : 4u));
+            const bool showStrip =
+#ifdef PTB_ORBIT
+                !(&placement == &workspace.media() ? workspace.mediaOutline() : workspace.boardOutline()) &&
+#endif
+                (editing || (&placement == &workspace.media() &&
+                maxLayers >= (background ? 5u : 4u)));
             // Keep the touch target visible only while another layer is available.
             if (const auto wrist = workspace.watch(); wrist && end.layerCount + needed < maxLayers) {
                 watch = strip;
@@ -732,7 +778,7 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
             // Assemble legacy quads first so a failed stereo pass can fall
             // back in this very frame. Only the wrist shortcut and a decoder
             // using a direct Android Surface need separate compositor layers.
-            const bool direct = target != swapchain;
+            const bool direct = target != swapchain && !mediaFrame;
             try {
                 auto pixels = board.changes(background != nullptr, workspace.mediaShown(),
                     workspace.following(), frame.predictedDisplayTime, true, workspace.mode(), workspace.aimDisplay());
@@ -756,13 +802,17 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
                     controlsImage = hintAtlas(single);
                     singleHandHints = single;
                 }
+                const auto map = depth.acquire(local,frame.predictedDisplayTime);
                 const detail::OrbitLayers extra{handMask, showMovie && !direct ? &movie : nullptr,
-                    rgba, {sprites.data(), spriteCount}, controlsImage, workspace.mediaOnTop()};
+                    rgba, {sprites.data(), spriteCount}, controlsImage, workspace.mediaOnTop(),
+                    map ? &*map : nullptr, workspace.boardOutline(), mediaFrame ? &movie : nullptr};
                 const auto* projection = orbit->draw(local, frame.predictedDisplayTime, workspace.board().pose(),
                     workspace.board().width(), scene.changes(workspace.hovered()), pixels, extra);
                 // Invalid eye tracking stages pixels but submits no projection.
                 // Keep the decoder frame pending and never ACK it to Relay.
                 if (!projection) upload = false;
+                workspace.observeRoom(depth.running() && projection ? orbit->previousDepth() : nullptr,
+                                      float(frame.predictedDisplayPeriod)*1e-9f);
                 if (!controlsImage.empty()) needHints = false;
                 // Keep the relative order of any native layers still in use.
                 std::uint32_t used = 0;

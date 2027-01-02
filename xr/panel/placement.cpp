@@ -107,19 +107,43 @@ std::optional<XrPosef> Placement::cursor() const {
 }
 
 std::optional<Placement::Hit> Placement::hit(const XrPosef& aim, bool toolbar,
-                                              [[maybe_unused]] int previousSlot) const {
+                                              [[maybe_unused]] int previousSlot,
+                                              [[maybe_unused]] bool snap) const {
 #ifdef PTB_ORBIT
+    // Hidden windows offer only the frame. Never send input to the
+    // invisible buttons or intercept a ray through the open centre.
+    if (room_.outlined && !grabbed()) {
+        const auto p = project(aim, position_, orientation_);
+        if (!p) return {};
+        const float u = p->point.x / width_, v = p->point.y / height();
+        const float edge = std::max(std::abs(u)-.5f, (std::abs(v)-.5f)*9/16);
+        if (std::abs(edge) > .038f) return {};
+        return Hit{u,v,p->distance,Target::panel};
+    }
     // Keep the full rectangular second-hand handles during a drag.
     if (orbit_ && !grabbed()) {
         const auto local = inverse(orientation_);
         const auto delta = rotate(local, along(aim.position, position_, -1));
         const float scale = width_ / 1280.f;
         const auto pick = orbit_->hit(along({}, delta, 1.f / scale),
-                                      rotate(local, forward(aim.orientation)), previousSlot);
+                                      rotate(local, forward(aim.orientation)), previousSlot, snap);
         if (!pick) return {};
-        return Hit{(pick->x + .5f) / 1280 - .5f, .5f - (pick->y + .5f) / 720,
+        Hit hit{(pick->x + .5f) / 1280 - .5f, .5f - (pick->y + .5f) / 720,
                    pick->distance * scale, Target::panel,
-                   along({}, pick->point, scale), pick->slot, along({}, pick->reference, scale)};
+                   along({}, pick->point, scale), pick->slot, along({}, pick->reference, scale),
+                   pick->control};
+        if (pick->snapPoint) hit.snapPoint = along({}, *pick->snapPoint, scale);
+        hit.assisted = pick->assisted;
+        return hit;
+    }
+    if (snap && toolbar) {
+        auto hit = flatHit(aim, true);
+        if (hit && hit->target != Target::panel) {
+            const float x = hit->target == Target::center ? 732 :
+                            hit->target == Target::pause ? 946 : 1160;
+            hit->snapPoint = XrVector3f{(x-640)*width_/1280, stripY(), 0};
+        }
+        return hit;
     }
 #endif
     return flatHit(aim, toolbar);
@@ -147,7 +171,25 @@ void Placement::cancelGrab() {
     armed_.fill(false);
 }
 
+#ifdef PTB_ORBIT
+bool Placement::bringForward(XrVector3f head, bool keepRow) {
+    const auto delta = along(position_,head,-1.f);
+    // Never force a large panel right up against the wearer's face.
+    const float range = std::hypot(delta.x,delta.y,delta.z);
+    if (!(room_.scale > 0 && room_.scale < 1 && range*room_.scale >= .50f)) return false;
+    auto next = along(head,delta,room_.scale);
+    if (keepRow) next.y = position_.y;
+    position_ = next;
+    room_ = {};
+    room_.initial = false;
+    return true;
+}
+#endif
+
 void Placement::recenter(const XrPosef& head) {
+#ifdef PTB_ORBIT
+    room_ = {};
+#endif
     cancelGrab();
     const auto d = forward(head.orientation);
     const float yaw = d.x*d.x + d.z*d.z > 0.001f ? std::atan2(-d.x, -d.z) : 0;
@@ -305,6 +347,9 @@ void Placement::update(const Input& input, float seconds) {
             return;
         }
         if (pressed >= 0) {
+#ifdef PTB_ORBIT
+            room_.initial = false;
+#endif
             owner_ = pressed;
             const auto& hand = hands[owner_];
             grabCentre_ = position_;

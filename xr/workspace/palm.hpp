@@ -30,7 +30,7 @@ class PalmGrab {
 public:
     // True reserves this frame, including release, from ordinary pinch actions.
     bool update(const Input& in, float dt, Placement& board, Placement* media, bool mediaFront,
-                bool legacy = false);
+                bool legacy = false, bool retainTap = false);
     void cancel() { *this = {}; }
     bool uncertain() const { return gap_ > 0; }
     int owner() const { return owner_; }
@@ -38,6 +38,7 @@ public:
     bool holding() const { return holding_; }
     bool armed() const { return dwell_ >= dwell; }
     std::optional<XrPosef> pointer() const { return pointer_; }
+    XrVector3f rawContact() const { return rawContact_; }
 
 private:
     static constexpr float dwell = .12f;
@@ -49,6 +50,7 @@ private:
     XrPosef handStart_{}, panelStart_{};
     XrQuaternionf align_{};
     std::optional<XrPosef> pointer_;
+    XrVector3f rawContact_{};
 };
 
 } // namespace ptb

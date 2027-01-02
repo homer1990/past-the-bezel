@@ -6,7 +6,9 @@
 #pragma once
 
 #include "vulkan.hpp"
+#include "drivers/quest/environment_depth.hpp"
 #include "workspace/orbit.hpp"
+#include "workspace/room_depth.hpp"
 #include <memory>
 
 namespace ptb::detail {
@@ -20,6 +22,9 @@ struct OrbitLayers {
     std::span<const XrCompositionLayerQuad> hints;
     std::span<const std::uint8_t> hintPixels;
     bool mediaFront = false;
+    const DepthFrame* depth = nullptr;
+    bool outlineBoard = false;
+    const XrCompositionLayerQuad* outlineMedia = nullptr;
 };
 
 // One stereo projection layer shares a depth buffer across all surfaces.
@@ -39,6 +44,9 @@ public:
                                             float width, std::span<const OrbitVertex> vertices,
                                             std::span<const std::uint8_t> atlas,
                                             const OrbitLayers& layers = {});
+    // Sampled by the preceding draw. Null on a skipped view, changed
+    // reference space or a gap over 100 ms. Valid until the next draw.
+    const RoomDepth* previousDepth() const;
 private:
     struct Impl;
     std::unique_ptr<Impl> impl;

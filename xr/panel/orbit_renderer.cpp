@@ -6,11 +6,14 @@
 #ifdef PTB_ORBIT
 #include "orbit_renderer.hpp"
 #include "panel.hpp"
+#include "room_sampler.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <optional>
+#include <utility>
 #include <vector>
 
 namespace ptb::detail {
@@ -86,6 +89,37 @@ struct Target {
     VkImageView view{};
     VkFramebuffer framebuffer{};
 };
+
+// Keep only the projection data associated with the submitted compute
+// dispatch. Never carry the borrowed image or its extension pointers forward.
+struct PendingDepth {
+    XrSpace space;
+    XrTime time;
+    std::array<DepthView,2> views;
+    float nearZ, farZ;
+};
+
+// Draw inside the panel's original bounds, in its own local metres. The
+// open centre leaves passthrough and other windows visible through it.
+void outline(std::vector<OrbitVertex>& mesh, float width, float height, XrVector3f color) {
+    const float w = width/2, h = height/2;
+    const float unit = std::min(width, height*16/9);
+    const float line = .005f*unit, grip = .014f*unit, length = .065f*unit;
+    auto rect = [&](float x, float y, float dx, float dy) {
+        for (int i : {0, 2, 1, 1, 2, 3})
+            mesh.push_back({x+(i%2)*dx, y+(i/2)*dy, 0, -1, 0, color.x, color.y, color.z});
+    };
+    for (float s : {-1.f, 1.f}) {
+        rect(-w,s*h,width,-s*line);
+        rect(s*w,-h,-s*line,height);
+        rect(-length/2,s*h,length,-s*grip);
+        rect(s*w,-length/2,-s*grip,length);
+        for (float t : {-1.f, 1.f}) {
+            rect(s*w,t*h,-s*length,-t*grip);
+            rect(s*w,t*h,-s*grip,-t*length);
+        }
+    }
+}
 } // namespace
 
 struct OrbitRenderer::Impl {
@@ -116,6 +150,10 @@ struct OrbitRenderer::Impl {
     std::vector<OrbitVertex> geometry;
     std::vector<std::array<Target,2>> targets;
     std::uint32_t vertexCount{};
+    RoomSampler roomSampler;
+    std::optional<PendingDepth> pendingDepth;
+    RoomDepth previous{};
+    bool depthReady = false;
 
     ~Impl();
     VkDeviceMemory allocate(VkMemoryRequirements needs, VkMemoryPropertyFlags flags);
@@ -129,7 +167,7 @@ struct OrbitRenderer::Impl {
     void openPipeline();
     void stage(Texture& texture, std::span<const std::uint8_t> pixels);
     void upload(Texture& texture);
-    void render(unsigned index, const XrView* eyes, const XrPosef& pose, float width,
+    bool render(unsigned index, const XrView* eyes, const XrPosef& pose, float width,
                 const OrbitLayers& layers);
 };
 
@@ -516,7 +554,7 @@ void OrbitRenderer::Impl::upload(Texture& texture) {
     texture.ready = true;
 }
 
-void OrbitRenderer::Impl::render(unsigned index, const XrView* eyes, const XrPosef& pose, float width,
+bool OrbitRenderer::Impl::render(unsigned index, const XrView* eyes, const XrPosef& pose, float width,
                                  const OrbitLayers& layers) {
     // Hands change every frame. Leave the (much larger) launcher vertex buffer alone.
     geometry.assign(layers.hands.begin(), layers.hands.end());
@@ -530,7 +568,15 @@ void OrbitRenderer::Impl::render(unsigned index, const XrView* eyes, const XrPos
                                 u + (hint ? 2.f : 0.f), v, 1, 1, 1});
         }
     };
-    if (layers.media) append(*layers.media, false);
+    const auto offset = [&] { return static_cast<std::uint32_t>(geometry.size()); };
+    const auto boardStart = offset();
+    if (layers.outlineBoard) outline(geometry, width, width*9/16, {.18f,1.f,.92f});
+    const auto movieStart = offset();
+    if (layers.outlineMedia) {
+        const auto size = layers.outlineMedia->size;
+        outline(geometry, size.width, size.height, {1.f,.74f,.22f});
+    } else if (layers.media) append(*layers.media, false);
+    const auto hintStart = offset();
     for (auto& hint : layers.hints) append(hint, true);
     if (!geometry.empty()) {
         auto bytes = geometry.size() * sizeof(OrbitVertex);
@@ -581,32 +627,41 @@ void OrbitRenderer::Impl::render(unsigned index, const XrView* eyes, const XrPos
             vkCmdDraw(command, count, 1, start, 0);
         };
         // One metre per unit for mask and quads, logical pixels for the launcher.
-        std::uint32_t first = static_cast<std::uint32_t>(layers.hands.size());
-        if (first) draw(atlas, dynamic, world, Panel::width, 0, first);
+        if (boardStart) draw(atlas, dynamic, world, Panel::width, 0, boardStart);
         auto drawMovie = [&] {
-            if (layers.media && media.ready)
-                draw(media, dynamic, layers.media->pose, Panel::width, first, 6);
+            if (layers.outlineMedia)
+                draw(atlas, dynamic, layers.outlineMedia->pose, Panel::width, movieStart, hintStart-movieStart);
+            else if (layers.media && media.ready)
+                draw(media, dynamic, layers.media->pose, Panel::width, movieStart, 6);
         };
         if (!layers.mediaFront) drawMovie();
-        draw(atlas, mesh, pose, width, 0, vertexCount);
+        if (layers.outlineBoard)
+            draw(atlas, dynamic, pose, Panel::width, boardStart, movieStart-boardStart);
+        else draw(atlas, mesh, pose, width, 0, vertexCount);
         if (layers.mediaFront) drawMovie();
-        if (layers.media) first += 6;
+        auto first = hintStart;
         for (const auto& hint : layers.hints) {
             if (controls.ready) draw(controls, dynamic, hint.pose, Panel::width, first, 6);
             first += 6;
         }
         vkCmdEndRenderPass(command);
     }
+    const bool sampled = layers.depth && roomSampler.record(command, layers.depth->image);
     require(vkEndCommandBuffer(command), "End launcher draw");
     VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     submit.commandBufferCount = 1;
     submit.pCommandBuffers = &command;
     require(vkResetFences(device, 1, &ready), "Reset launcher fence");
     require(vkQueueSubmit(queue, 1, &submit, ready), "Submit launcher draw");
+    return sampled;
 }
 
 OrbitRenderer::OrbitRenderer() = default;
 OrbitRenderer::~OrbitRenderer() = default;
+
+const RoomDepth* OrbitRenderer::previousDepth() const {
+    return impl && impl->depthReady ? &impl->previous : nullptr;
+}
 
 void OrbitRenderer::open(const XrGraphicsBindingVulkan2KHR& binding, XrInstance instance,
                          XrSystemId system, XrSession session, VkFormat format) {
@@ -614,6 +669,7 @@ void OrbitRenderer::open(const XrGraphicsBindingVulkan2KHR& binding, XrInstance 
     auto& p = *impl;
     p.session = session;
     p.device = binding.device;
+    p.roomSampler.init(binding);
     vkGetPhysicalDeviceMemoryProperties(binding.physicalDevice, &p.properties);
     vkGetDeviceQueue(p.device, binding.queueFamilyIndex, binding.queueIndex, &p.queue);
     VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
@@ -657,7 +713,9 @@ const XrCompositionLayerProjection* OrbitRenderer::draw(
         std::span<const OrbitVertex> vertices, std::span<const std::uint8_t> atlas,
         const OrbitLayers& layers) {
     auto& p = *impl;
+    p.depthReady = false;
     require(vkWaitForFences(p.device, 1, &p.ready, VK_TRUE, UINT64_MAX), "Wait for launcher");
+    const auto prior = std::exchange(p.pendingDepth, std::nullopt);
     if (!vertices.empty()) {
         if (vertices.size() % 3 || vertices.size() > UINT32_MAX)
             throw std::invalid_argument("Invalid Orbit triangle list");
@@ -683,6 +741,18 @@ const XrCompositionLayerProjection* OrbitRenderer::draw(
     constexpr auto valid = XR_VIEW_STATE_ORIENTATION_VALID_BIT | XR_VIEW_STATE_POSITION_VALID_BIT;
     if (count != 2 || (state.viewStateFlags & valid) != valid) return nullptr;
 
+    // Copy before reusing the GPU buffer. The previous submission's
+    // existing fence also covers its compute-to-host memory barrier.
+    const bool fresh = prior && prior->space == local && time > prior->time &&
+        static_cast<std::uint64_t>(time) - static_cast<std::uint64_t>(prior->time) <= 100'000'000;
+    if (fresh) {
+        p.previous.views = prior->views;
+        p.previous.nearZ = prior->nearZ;
+        p.previous.farZ = prior->farZ;
+        static_assert(2*RoomSampler::side*RoomSampler::side == std::tuple_size_v<decltype(p.previous.samples)>);
+        std::copy_n(p.roomSampler.values(), p.previous.samples.size(), p.previous.samples.begin());
+    }
+
     std::uint32_t index = 0;
     XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
     check(xrAcquireSwapchainImage(p.chain, &acquire, &index), "Acquire stereo image");
@@ -691,7 +761,12 @@ const XrCompositionLayerProjection* OrbitRenderer::draw(
     check(xrWaitSwapchainImage(p.chain, &wait), "Wait for stereo image");
     XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
     try {
-        p.render(index, eyes, pose, width, layers);
+        if (p.render(index, eyes, pose, width, layers)) {
+            const auto& d = layers.depth->depth;
+            PendingDepth next{local, time, {}, d.nearZ, d.farZ};
+            for (int i=0; i<2; ++i) next.views[i] = {d.views[i].pose, d.views[i].fov};
+            p.pendingDepth = next;
+        }
     } catch (...) {
         xrReleaseSwapchainImage(p.chain, &release);
         throw;
@@ -700,6 +775,7 @@ const XrCompositionLayerProjection* OrbitRenderer::draw(
     // next frame, without stalling here for both eye images to finish.
     check(xrReleaseSwapchainImage(p.chain, &release), "Release stereo image");
     p.layer.space = local;
+    p.depthReady = fresh;
     return &p.layer;
 }
 } // namespace ptb::detail
