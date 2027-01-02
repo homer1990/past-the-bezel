@@ -6,6 +6,7 @@
 #include "placement.hpp"
 #ifdef PTB_ORBIT
 #include "workspace/orbit.hpp"
+#include <numbers>
 #endif
 
 #include <algorithm>
@@ -237,6 +238,9 @@ void Placement::moveHands(const Input& input, bool secondPressed) {
             startOrientation_ = orientation_;
             startSeparation_ = separation;
             startWidth_ = width_;
+#ifdef PTB_ORBIT
+            halfRoll_ = 0;
+#endif
             const auto eye = input.head ? input.head->position : first.aim->position;
             const auto view = rotate(inverse(orientation_), along(eye, position_, -1));
             viewAngle_ = std::atan2(tool == Tool::tiltX ? -view.y : view.x, view.z);
@@ -248,7 +252,12 @@ void Placement::moveHands(const Input& input, bool secondPressed) {
     const auto tool = handle_->tool;
     const auto separation = along(*other.palm, *first.palm, -1);
     if (tool == Tool::size) {
-        width_ = std::clamp(startWidth_ * length(separation) / length(startSeparation_), 0.45f, 2.6f);
+        float width = startWidth_ * length(separation) / length(startSeparation_);
+#ifdef PTB_ORBIT
+        // Amplify the change only. Engaging the handle must leave the size intact.
+        width += (width - startWidth_) * (sensitivity_.gain(Sensitivity::pinchSize) - 1);
+#endif
+        width_ = std::clamp(width, 0.45f, 2.6f);
         return;
     }
 
@@ -262,7 +271,14 @@ void Placement::moveHands(const Input& input, bool secondPressed) {
         }
         const float x = handle_->u * width_;
         const float y = handle_->v * height();
-        const float half = 0.5f * std::atan2(x*p.y - y*p.x, x*p.x + y*p.y);
+        float half = 0.5f * std::atan2(x*p.y - y*p.x, x*p.x + y*p.y);
+#ifdef PTB_ORBIT
+        // A fractional gain makes atan2's wrap visible. Pick the nearest
+        // revolution to the last sample, still measuring from the initial ray.
+        constexpr float pi = std::numbers::pi_v<float>;
+        halfRoll_ = half + pi * std::round((halfRoll_ - half) / pi);
+        half += halfRoll_ * (sensitivity_.gain(Sensitivity::pinchRoll) - 1);
+#endif
         orientation_ = compose(startOrientation_, {0, 0, std::sin(half), std::cos(half)});
         return;
     }
@@ -275,7 +291,11 @@ void Placement::moveHands(const Input& input, bool secondPressed) {
     const float direction = std::copysign(1.f, pitch ? handle_->v : -handle_->u);
     constexpr float radiansPerMetre = 5.23598776f; // 30 degrees per 10 cm
     constexpr float limit = 1.30899694f; // 75 degrees
-    const float angle = std::clamp(travel * radiansPerMetre * direction, -limit, limit);
+    float angle = travel * radiansPerMetre * direction;
+#ifdef PTB_ORBIT
+    angle *= sensitivity_.gain(Sensitivity::pinchTilt);
+#endif
+    angle = std::clamp(angle, -limit, limit);
     // Keep repeated tilts from flipping the panel away from the starting view.
     const float half = 0.5f * std::clamp(angle, std::min(0.f, viewAngle_ - limit),
                                                std::max(0.f, viewAngle_ + limit));
@@ -367,7 +387,11 @@ void Placement::update(const Input& input, float seconds) {
     // Translate by the first ray's displacement before sampling the other
     // hand. Only the stick can change the distance along that ray.
     const auto current = rayPoint(*active.aim, point_->distance);
-    position_ = along(grabCentre_, along(current, grabPoint_, -1), 1);
+    float gain = 1;
+#ifdef PTB_ORBIT
+    if (active.optical) gain = sensitivity_.gain(Sensitivity::pinchMove);
+#endif
+    position_ = along(grabCentre_, along(current, grabPoint_, -1), gain);
     if (active.optical) {
         moveHands(input, down[1 - owner_]);
     } else {

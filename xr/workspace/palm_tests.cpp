@@ -30,7 +30,10 @@ void shapes() {
     }};
     FingerTips tips{};
     for (int i = 0; i < 4; ++i) tips[i] = XrVector3f{base[i].x,0,-.17f};
-    expect(samplePalm({}, base, tips)->shape == Sample::open, "An open hand armed Reach");
+    const auto spread = samplePalm({}, base, tips);
+    expect(spread && spread->shape == Sample::spread && near(spread->aim.orientation.w,1) &&
+           near(spread->aim.position.x,0) && near(spread->aim.position.z,-.17f),
+           "Extended fingers missed their central aiming ray");
     tips[3]->z = -.05f;
     expect(samplePalm({}, base, tips)->shape == Sample::open, "One bent finger armed Reach");
     tips[2]->z = -.05f;
@@ -46,22 +49,39 @@ void shapes() {
     tips[0].reset();
     expect(samplePalm({}, base, tips)->shape == Sample::obscured, "Missing index initiated a grip");
     expect(!samplePalm({}, {}, tips), "Degenerate hand accepted");
+
+    // Thumb-up hand, naturally separated fingertips with the little
+    // finger a little more curled. Mirror for left and right hands.
+    const std::array<XrVector3f,4> sideways{{
+        {0,.03f,-.085f}, {0,.01f,-.09f}, {0,-.01f,-.085f}, {0,-.03f,-.08f}
+    }};
+    for (float side : {-1.f,1.f}) {
+        tips[0] = XrVector3f{.018f*side,.042f,-.12f};
+        tips[1] = XrVector3f{.021f*side,.015f,-.126f};
+        tips[2] = XrVector3f{.022f*side,-.015f,-.113f};
+        tips[3] = XrVector3f{.018f*side,-.039f,-.101f};
+        const auto relaxed = samplePalm({},sideways,tips);
+        expect(relaxed && relaxed->shape == Sample::spread, "Relaxed sideways reach missed");
+        tips[3]->z = -.067f;
+        expect(samplePalm({},sideways,tips)->shape != Sample::spread, "Folded little finger reached");
+    }
 }
 
 struct Fixture {
     Input in;
     PalmGrab grab;
     Placement board, media;
+    Sensitivity settings;
 
     Fixture() { in.head = origin; }
     bool frame(Sample::Shape shape, XrPosef pose = aim, int id = 1, bool front = false) {
         in.hands[id].palmSample = Sample{shape, pose, pose};
-        return grab.update(in, .025f, board, &media, front);
+        return grab.update(in, .025f, board, &media, front, false, false, settings);
     }
     void arm(int id = 1, bool front = false) {
         for (int i = 0; i < 9; ++i)
-            expect(frame(Sample::point, aim, id, front), "Reach leaked through to pinches");
-        expect(grab.pointer() && grab.armed() && !grab.holding(), "No ready pointer after dwell");
+            expect(frame(Sample::spread, aim, id, front), "Reach leaked through to pinches");
+        expect(grab.pointer() && grab.canGrab() && !grab.holding(), "No ready pointer after dwell");
     }
 };
 
@@ -94,6 +114,121 @@ void motion() {
     expect(f.frame(Sample::open) && !f.grab.holding() && !f.grab.pointer(), "Opening failed to release");
     expect(near(f.board.pose().position.x,p.x), "Release snapped panel back");
     expect(!f.board.grabbed() && !f.board.paused(), "Pinch actions escaped capture");
+}
+
+void distinctGestures() {
+    Fixture f;
+    for (int i=0; i<10; ++i) f.frame(Sample::point);
+    expect(f.grab.armed() && !f.grab.canGrab(), "Single point armed the fist");
+    f.frame(Sample::fist);
+    expect(!f.grab.holding(), "Single point captured a panel");
+    f.arm();
+    for (auto shape : {Sample::open,Sample::pair,Sample::point,Sample::curling}) {
+        f.frame(shape);
+        expect(f.grab.canGrab() && !f.grab.holding(), "Closure changed the active gesture");
+    }
+    f.frame(Sample::fist);
+    expect(f.grab.holding() && !f.grab.swiping(), "Asynchronous closure failed");
+    f.frame(Sample::open);
+    f.arm();
+    for (int i=0; i<10; ++i) f.frame(Sample::point);
+    expect(f.grab.pointer() && !f.grab.canGrab(), "Point did not reacquire after spread");
+    f.frame(Sample::fist);
+    expect(!f.grab.holding(), "Stale spread authorized a fist");
+    f.arm();
+    auto& h = f.in.hands[1];
+    h.legacyPalm = Sample{Sample::spread,aim,aim};
+    h.wipeKnuckle = XrVector3f{aim.position.x,.12f,aim.position.z};
+    for (int i=0; i<10; ++i) f.frame(Sample::spread);
+    expect(!f.grab.pointer() && !f.grab.canGrab(), "Upright wipe armed a grab");
+}
+
+void sensitivity() {
+    Fixture f;
+    f.settings.set(Sensitivity::reachMove,150);
+    f.settings.set(Sensitivity::reachTilt,50);
+    f.settings.set(Sensitivity::reachRoll,130);
+    f.settings.set(Sensitivity::palmTurn,200);
+    f.settings.set(Sensitivity::palmMove,50);
+    f.arm();
+    f.frame(Sample::fist);
+    auto hand = aim;
+    hand.position.x += .10f;
+    const float s = std::sin(.2f), c = std::cos(.2f);
+    for (auto q : {XrQuaternionf{s,0,0,c}, XrQuaternionf{0,s,0,c}}) {
+        hand.orientation = q;
+        f.frame(Sample::fist,hand);
+        const auto p = f.board.pose();
+        expect(near(p.position.x,.24f) && near(p.orientation.x,q.x) && near(p.orientation.y,q.y)
+               && near(p.orientation.z,0) && near(p.orientation.w,c), "Independent Reach gains failed");
+    }
+    // Alternate q and -q while crossing a half-turn, then unwind to zero.
+    for (int i=0; i<=48; ++i) {
+        const float half = .09f*(i<=24 ? i : 48-i), sign = i%2 ? -1.f : 1.f;
+        hand.orientation = {0,0,sign*std::sin(half),sign*std::cos(half)};
+        f.frame(Sample::fist,hand);
+        const auto right = f.board.offset(1,0,0).position;
+        expect(near(right.x-.24f,std::cos(5.2f*half)) && near(right.y,std::sin(5.2f*half)),
+               "Fractional roll wrapped or drifted");
+    }
+    f.settings.set(Sensitivity::reachTilt,200);
+    hand.orientation = {std::sin(.8f),0,0,std::cos(.8f)};
+    f.frame(Sample::fist,hand);
+    expect(near(f.board.pose().orientation.w,1), "Maximum tilt wrapped behind the panel");
+
+    // A composite turn has both tilt and twist. Adjusting roll must keep
+    // the same surface normal even while the hand is tilted.
+    auto normal = [&](int percent) {
+        Fixture mixed;
+        mixed.settings.set(Sensitivity::reachTilt,120);
+        mixed.settings.set(Sensitivity::reachRoll,percent);
+        mixed.arm();
+        mixed.frame(Sample::fist);
+        auto pose = aim;
+        pose.orientation = {s*c,-s*s,c*s,c*c};
+        mixed.frame(Sample::fist,pose);
+        return mixed.board.offset(0,0,1).position;
+    };
+    const auto slow = normal(50), fast = normal(180);
+    expect(near(slow.x,fast.x) && near(slow.y,fast.y) && near(slow.z,fast.z) &&
+           std::abs(slow.y)>.2f, "Roll gain changed the tilt of a mixed rotation");
+
+    f.grab.cancel();
+    auto palm = [&](Sample::Shape shape, XrPosef grip) {
+        f.in.hands[1].legacyPalm = Sample{shape,grip,grip};
+        return f.grab.update(f.in,.025f,f.board,nullptr,false,true,false,f.settings);
+    };
+    for (int i=0; i<10; ++i) palm(Sample::spread,aim);
+    expect(palm(Sample::fist,aim) && f.grab.holding(), "Legacy Palm did not grab");
+    hand.orientation = {0,0,s,c};
+    palm(Sample::fist,hand);
+    auto p = f.board.pose();
+    expect(near(p.position.x,.29f) && near(p.orientation.z,std::sin(.4f)), "Palm gains mixed with Reach");
+    hand.orientation = {s,0,0,c};
+    palm(Sample::fist,hand);
+    expect(near(f.board.pose().orientation.x,std::sin(.4f)), "Palm tilt gain ignored");
+}
+
+void smoothing() {
+    auto response = [](int percent) {
+        PointingFilter filter;
+        Sensitivity settings;
+        settings.set(Sensitivity::smoothing,percent);
+        Input input{};
+        auto& sample = input.hands[0].palmSample;
+        sample = Sample{Sample::point,aim,aim};
+        filter.update(input,.01f,settings);
+        sample->aim.orientation = {0,std::sin(.01f),0,std::cos(.01f)};
+        filter.update(input,.01f,settings);
+        const auto filtered = sample->aim.orientation.y;
+        sample->shape = Sample::spread;
+        sample->aim = aim;
+        filter.update(input,.01f,settings);
+        expect(near(sample->aim.orientation.y,0), "Point filter biased the open hand");
+        return filtered;
+    };
+    const float normal = response(100);
+    expect(response(50) > normal && normal > response(200), "Aim smoothing response reversed");
 }
 
 void heldStability() {
@@ -161,16 +296,17 @@ void twist() {
                 base[i] = joint(.08f, x);
                 tips[i] = joint(.05f, x);
             }
-            if (point) tips[0] = XrVector3f{base[0].x, base[0].y, base[0].z-.08f};
+            if (point) for (int i=0; i<4; ++i)
+                tips[i] = XrVector3f{base[i].x, base[i].y, base[i].z-.08f};
             if (hideIndex) tips[0].reset();
             f.in.hands[id].palmSample = samplePalm(wrist,base,tips);
             return f.grab.update(f.in,.025f,f.board,nullptr,false);
         };
         for (int i=0; i<10; ++i) expect(frame(0,true), "Pointing ray missed the panel");
-        expect(f.grab.armed(), "Finger did not arm");
+        expect(f.grab.canGrab(), "Outstretched hand did not arm");
         auto away = aim;
         away.position.x = 2;
-        expect(f.frame(Sample::point, away, id) && f.grab.armed(), "Closure lost the latched target");
+        expect(f.frame(Sample::spread, away, id) && f.grab.canGrab(), "Closure lost the latched target");
         expect(f.frame(Sample::curling, away, id), "Closure looked for a new target");
         expect(frame(0,false) && f.grab.holding(), "Fist lost the pointed panel");
         constexpr float rightAngle = 1.57079633f;
@@ -210,6 +346,8 @@ void cursorAlignment() {
                    near(cursor.z,-1.5f+.003f*std::cos(2*half)),
                    "Pointer drifted away from the latest ray or its surface");
         }
+        hand.palmSample->shape = Sample::spread;
+        for (int t=0; t<8; ++t) step();
         hand.palmSample->shape = Sample::fist;
         expect(step() && f.grab.holding(), "Repeated closure lost target");
         hand = {};
@@ -500,7 +638,7 @@ void controls() {
     expect(!terminal.calls && !space.board().grabbed() && near(space.board().pose().position.x,0),
            "Unarmed fist clicked, dragged or recentered");
     in.head = origin;
-    hand.palmSample = Sample{Sample::point, aim, aim};
+    hand.palmSample = Sample{Sample::spread, aim, aim};
     step();
     hand.buttonPinch = false;
     hand.grip = 1;
@@ -508,8 +646,8 @@ void controls() {
     step();
     expect(!space.palmHolding() && !terminal.calls, "Closing too early became a click");
     hand.grip = 0;
-    // The index points through a gap while the pinch ray targets a button.
-    hand.palmSample = Sample{Sample::point, aim, aim};
+    // The fingers aim through a gap while the pinch ray targets a button.
+    hand.palmSample = Sample{Sample::spread, aim, aim};
     for (int i = 0; i < 10; ++i) step();
     expect(space.palmPointer().has_value(), "Launcher gaps blocked palm capture");
     hand.palmSample->shape = Sample::fist;
@@ -547,6 +685,9 @@ void controls() {
 int main() {
     shapes();
     motion();
+    distinctGestures();
+    sensitivity();
+    smoothing();
     heldStability();
     twist();
     originalPalm();

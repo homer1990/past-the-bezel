@@ -77,6 +77,7 @@ struct Panel::Impl {
         XrTime first{}, last{};
         unsigned frames{}, skipped{}, point{}, hover{}, hold{}, gaps{};
         unsigned pair{}, swipe{}, curl{}, taps{};
+        unsigned spread{}, ready{}, closed{};
         bool flashed{};
     } stats;
     std::vector<OrbitVertex> handMask;
@@ -357,6 +358,13 @@ void Panel::Impl::readControls(const XrFrameState& frame) {
                     return h.palmSample && h.palmSample->shape == Hand::PalmSample::point;
                 });
                 stats.hover += workspace.hovered() >= 0;
+                stats.spread += std::any_of(input->hands.begin(), input->hands.end(), [](const Hand& h) {
+                    return h.palmSample && h.palmSample->shape == Hand::PalmSample::spread;
+                });
+                stats.ready += workspace.reachReady();
+                stats.closed += std::any_of(input->hands.begin(), input->hands.end(), [](const Hand& h) {
+                    return h.palmSample && h.palmSample->shape == Hand::PalmSample::fist;
+                });
                 stats.hold += workspace.palmHolding() && !workspace.swiping();
                 stats.pair += std::any_of(input->hands.begin(), input->hands.end(), [](const Hand& h) {
                     return h.palmSample && h.palmSample->shape == Hand::PalmSample::pair;
@@ -369,9 +377,9 @@ void Panel::Impl::readControls(const XrFrameState& frame) {
                 if (time - stats.first >= 5'000'000'000) {
                     __android_log_print(ANDROID_LOG_INFO, "PastTheBezel",
                         "Reach frames=%u longIntervals=%u pointing=%u onModel=%u holding=%u frozen=%u "
-                        "pair=%u swipe=%u curl=%u flashes=%u",
+                        "pair=%u swipe=%u curl=%u flashes=%u openHand=%u grabReady=%u closed=%u",
                         stats.frames,stats.skipped,stats.point,stats.hover,stats.hold,stats.gaps,
-                        stats.pair,stats.swipe,stats.curl,stats.taps);
+                        stats.pair,stats.swipe,stats.curl,stats.taps,stats.spread,stats.ready,stats.closed);
                     stats = {time,time};
                     stats.flashed = workspace.poked();
                 }
@@ -484,6 +492,7 @@ void Panel::Impl::open(XrInstanceCreateInfo& info) {
         roomSystem = system;
         orbit.emplace().open(binding, instance, system, session, format);
         workspace.setOrbit(&scene);
+        workspace.setSensitivity(board.sensitivity());
     } catch (const std::exception& error) {
         flatLauncher(error);
     }
@@ -686,7 +695,7 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
         movie.size = {workspace.media().width(), workspace.media().height()};
         bool showMovie = workspace.mediaShown();
 #ifdef PTB_ORBIT
-        if (workspace.confirming()) showMovie = false;
+        if (workspace.modal()) showMovie = false;
         const bool mediaFrame = showMovie && workspace.mediaOutline();
         if (mediaFrame) showMovie = false;
         updateDepth(frame.predictedDisplayTime);
@@ -857,7 +866,7 @@ bool Panel::Impl::frame(std::span<const std::uint8_t> rgba, XrSwapchain target) 
     }
     check(xrEndFrame(session, &end), "Present panel");
 #ifdef PTB_RELAY
-    if (upload && !workspace.confirming()) link.submitted();
+    if (upload && !workspace.modal()) link.submitted();
 #endif
     return upload;
 }

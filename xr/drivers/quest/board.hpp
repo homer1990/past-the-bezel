@@ -28,6 +28,7 @@ public:
     std::uint32_t page() const { return page_; }
 #ifdef PTB_ORBIT
     bool spatialDataAllowed();
+    Sensitivity sensitivity() const override { return settings_; }
 #endif
 private:
     JNIEnv* env_{};
@@ -40,7 +41,9 @@ private:
     AimDisplay aim_{};
     std::uint32_t page_{};
 #ifdef PTB_ORBIT
-    jmethodID drawOrbit_{};
+    jmethodID drawOrbit_{}, sensitivity_{};
+    Sensitivity settings_;
+    void readSensitivity();
     std::vector<std::uint8_t> stereo_;
 #endif
 #ifdef PTB_RELAY

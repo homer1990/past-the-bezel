@@ -46,8 +46,8 @@ jobs:
           tools="$ANDROID_HOME/build-tools/35.0.0"
           "$tools/apksigner" verify --verbose "$apk"
           "$tools/aapt" dump badging "$apk" > ../badging.txt
-          grep -F "package: name='io.github.homer1990.pastthebezel.reach17'" ../badging.txt
-          grep -F "versionName='0.17'" ../badging.txt
+          grep -F "package: name='io.github.homer1990.pastthebezel.reach18'" ../badging.txt
+          grep -F "versionName='0.18'" ../badging.txt
           grep -F "launchable-activity: name='io.github.homer1990.pastthebezel.room.RoomActivity'" ../badging.txt
           "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > ../manifest.txt
           grep -F 'com.oculus.intent.category.2D' ../manifest.txt
@@ -72,7 +72,7 @@ jobs:
           with ZipFile(sys.argv[1]) as apk:
               native = apk.read("lib/arm64-v8a/libptb_card.so")
               dex = b"".join(apk.read(n) for n in apk.namelist() if n.startswith("classes") and n.endswith(".dex"))
-              for name in (b"drawBoard", b"drawOrbit", b"selectTile", b"boardChanged"):
+              for name in (b"drawBoard", b"drawOrbit", b"selectTile", b"boardChanged", b"handSensitivity"):
                   if name not in native or name not in dex:
                       sys.exit("Missing JNI entry " + name.decode())
               if b"xrCreatePassthroughFB" not in native or b"getHostedManager" not in dex:

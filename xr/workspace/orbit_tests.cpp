@@ -147,7 +147,7 @@ void snapping() {
     };
     for (float x : {360,549,735,963,1170}) control(x,55);
     for (float x : {129.5f,305.f,473.f,629.5f,978.f,1196.f}) control(x,143);
-    for (float x : {261,391}) control(x,563);
+    for (float x : {261,391,1140}) control(x,563);
     for (float x : {260,700,1080}) control(x,646);
     auto blank = [&](float x, float y) {
         const auto hit = aim(x-640,360-y);
@@ -211,7 +211,13 @@ void distantButtons() {
     h.grip = 1;
     h.palmSample->shape = Sample::fist;
     tick();
-    expect(space.palmHolding() && actions.calls==6, "Fist fired a remote button");
+    expect(!space.palmHolding() && actions.calls==6, "Index point armed a grab or fired a remote button");
+    h.grip = 0;
+    h.palmSample->shape = Sample::spread;
+    for (int i=0; i<20; ++i) tick();
+    h.palmSample->shape = Sample::fist;
+    tick();
+    expect(space.palmHolding() && actions.calls==6, "Open reach did not capture the panel");
     h = {};
     tick();
     const float top = space.board().width() * (360-55) / 1280;
@@ -263,7 +269,7 @@ void closeWithPalm() {
         const XrPosef palm{{-.19f,0,0,.9817841f}, {0,y,-.55f}};
         const XrPosef wrist{{0,0,0,1}, {0,y-.05f,-.55f}};
         h.legacyPalm = Sample{Sample::spread,palm,palm};
-        h.palmSample = Sample{Sample::open,palm,wrist};
+        h.palmSample = Sample{Sample::spread,palm,wrist};
         h.wipeKnuckle = XrVector3f{0,y+.04f,-.55f};
         tick();
     };

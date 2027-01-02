@@ -249,6 +249,55 @@ public final class RoomActivity extends NativeActivity {
     private final List<Target> targets = new ArrayList<>();
     private int filter, page;
     private boolean hostPanels;
+    // Wire order matches Sensitivity::Key. Named keys keep saved values
+    // independent of the order in which the controls appear.
+    private record Setting(String key, String title, String hint) {}
+    private static final Setting[] SETTINGS = {
+            new Setting("smoothing", "Aim smoothing", "Higher steadies the ring. Lower follows faster."),
+            new Setting("tap", "Index tap", "Higher needs less finger curl or wrist dip."),
+            new Setting("wipe", "Wipe down", "Higher closes the panel with a shorter stroke."),
+            new Setting("reachMove", "Move", "How far a grabbed window travels with your hand."),
+            new Setting("reachTilt", "Tilt", "Turn the face up, down, left or right."),
+            new Setting("reachRoll", "Roll", "Twist your wrist to spin the window in place."),
+            new Setting("swipeTurn", "Two-finger swipe", "How far a sideways or vertical swipe turns it."),
+            new Setting("palmMove", "Move", "Distance covered while holding a fist."),
+            new Setting("palmTurn", "Turn", "Tilt and roll from the same wrist movement."),
+            new Setting("pinchMove", "Move", "Distance covered by dragging with one hand."),
+            new Setting("pinchSize", "Resize", "Change size by separating your hands."),
+            new Setting("pinchTilt", "Edge tilt", "Turn the window by pulling on a side."),
+            new Setting("pinchRoll", "Corner roll", "Spin the window by pulling on a corner.")
+    };
+    private static final String[] TABS = {"Point & tap", "Reach", "Palm", "Pinch"};
+    private static final int[] FIRST = {0, 3, 7, 9, SETTINGS.length};
+    private final int[] levels = new int[SETTINGS.length];
+    private boolean loadedLevels;
+    private int tuningTab, testTaps;
+
+    // Called on the OpenXR thread at startup and after an adjustment.
+    public int[] handSensitivity() {
+        if (!loadedLevels) {
+            var prefs = getPreferences(MODE_PRIVATE);
+            for (int i = 0; i < SETTINGS.length; ++i) {
+                int value = prefs.getInt("sensitivity." + SETTINGS[i].key, 100);
+                levels[i] = value >= 50 && value <= 200 && value % 10 == 0 ? value : 100;
+            }
+            loadedLevels = true;
+        }
+        return levels.clone();
+    }
+
+    private int adjust(int index, int delta) {
+        var editor = getPreferences(MODE_PRIVATE).edit();
+        for (int i = FIRST[tuningTab]; i < FIRST[tuningTab + 1]; ++i) {
+            if (index >= 0 && i != index) continue;
+            int value = index < 0 ? 100 : Math.max(50, Math.min(200, levels[i] + delta));
+            if (value == levels[i]) continue;
+            levels[i] = value;
+            editor.putInt("sensitivity." + SETTINGS[i].key, value);
+        }
+        editor.apply();
+        return 13;
+    }
     private long minute = -1, expires, nextLaunch;
     private record Target(int x, int y, int width, int height, int radius, IntSupplier action) {
         boolean contains(int px, int py) {
@@ -335,7 +384,16 @@ public final class RoomActivity extends NativeActivity {
         minute = System.currentTimeMillis() / 60_000;
         targets.clear();
         canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR);
+        if (orbit && aim == 8) {
+            expires = 0;
+            tuning(mode);
+            pixels.rewind();
+            board.copyPixelsToBuffer(pixels);
+            pixels.rewind();
+            return -5 + tuningTab; // Reserved layouts without any app slots.
+        }
         if (orbit && aim == 7) {
+            expires = 0;
             box(260, 204, 760, 312, 44, SLATE);
             box(264, 208, 752, 304, 40, NAVY);
             text("Wanna exit?", 640, 275, 52, PAPER, 676);
@@ -415,6 +473,81 @@ public final class RoomActivity extends NativeActivity {
     }
 
     private void line(int x, int y, int u, int v) { canvas.drawLine(x, y, u, v, paint); }
+
+    private void caption(String label, int x, int y, int size, int color) {
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(color);
+        paint.setTextAlign(Paint.Align.LEFT);
+        paint.setTypeface(color == PAPER ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        paint.setTextSize(size);
+        canvas.drawText(label, x, y - (paint.ascent() + paint.descent()) / 2, paint);
+    }
+
+    private void sliders(int x, int y) {
+        stroke(MINT, 4);
+        for (int i = -1; i <= 1; ++i) {
+            int cy = y + 13 * i, cx = x + (i == 0 ? 8 : -8);
+            line(x - 20, cy, cx - 5, cy);
+            line(cx + 5, cy, x + 20, cy);
+            canvas.drawCircle(cx, cy, 5, paint);
+        }
+    }
+
+    private void tuning(int mode) {
+        if (!loadedLevels) handSensitivity();
+        box(8, 4, 1264, 708, 34, NAVY);
+        sliders(75, 59);
+        caption("Hand sensitivity", 124, 58, 36, PAPER);
+        caption("Saved on this headset", 494, 59, 23, MINT);
+        box(786, 20, 218, 78, 22, SLATE);
+        text("Reset tab", 895, 59, 26, PAPER, 182);
+        targets.add(new Target(786, 20, 218, 78, 22, () -> adjust(-1, 0)));
+        box(1020, 20, 220, 78, 22, MINT);
+        text("Done", 1130, 59, 28, NAVY, 180);
+        targets.add(new Target(1020, 20, 220, 78, 22, () -> 12));
+        for (int i = 0; i < TABS.length; ++i) {
+            int tab = i, x = 40 + 304 * i;
+            boolean selected = i == tuningTab;
+            box(x, 124, 288, 78, 20, selected ? PAPER : SLATE);
+            text(TABS[i], x + 144, 163, 28, selected ? NAVY : SOFT, 250);
+            targets.add(new Target(x, 124, 288, 78, 20, () -> {
+                tuningTab = tab;
+                return 1;
+            }));
+        }
+        for (int i = FIRST[tuningTab]; i < FIRST[tuningTab + 1]; ++i) {
+            int key = i, y = 268 + 116 * (i - FIRST[tuningTab]);
+            int percent = levels[i];
+            box(40, y - 51, 1200, 102, 22, SLATE);
+            caption(SETTINGS[i].title, 68, y - 18, 30, PAPER);
+            caption(SETTINGS[i].hint, 68, y + 19, 23, SOFT);
+            text(percent + "%", 952, y - 10, 34, percent == 100 ? PAPER : MINT, 212);
+            box(842, y + 21, 220, 8, 4, 0xff4b637e);
+            int marker = 842 + (percent - 50) * 220 / 150;
+            if (marker > 842) box(842, y + 21, marker - 842, 8, 4, MINT);
+            box(913, y + 16, 4, 18, 2, PAPER);
+            box(marker - 7, y + 18, 14, 14, 7, MINT);
+            for (int sign : new int[]{-1, 1}) {
+                int x = 952 + 216 * sign;
+                boolean limit = percent == (sign < 0 ? 50 : 200);
+                box(x - 60, y - 41, 120, 82, 19, limit ? NAVY : 0xff324d65);
+                stroke(limit ? 0xff647c91 : MINT, 6);
+                line(x - 15, y, x + 15, y);
+                if (sign > 0) line(x, y - 15, x, y + 15);
+                targets.add(new Target(x - 60, y - 41, 120, 82, 19, () -> adjust(key, sign * 10)));
+            }
+        }
+        if (tuningTab == 0) {
+            box(40, 565, 1200, 102, 22, SEA);
+            text("Test tap    ·    " + testTaps, 640, 616, 32, MINT, 1080);
+            targets.add(new Target(40, 565, 1200, 102, 22, () -> { ++testTaps; return 1; }));
+        } else if (tuningTab == 2) {
+            text("In Palm mode, face your palm toward a window.", 640, 516, 29, PAPER, 1110);
+            text("Close your hand to move it. Open your hand to release.", 640, 565, 26, SOFT, 1110);
+        }
+        String active = mode == 1 ? "Reach" : mode == 2 ? "Palm" : "Pinch";
+        text("Active mode · " + active + "       /       100% is the default", 640, 689, 21, SOFT, 1120);
+    }
 
     private void header(boolean roomVisible, boolean follow, boolean orbit, int mode, int aim) {
         // AimDisplay in alignment.hpp. The target is at (640,55) in the flat header.
@@ -550,18 +683,27 @@ public final class RoomActivity extends NativeActivity {
                 : filter == 1 ? "System shortcuts and apps grouped by package name."
                 : hostPanels ? "Room can request up to two hosted panels." : "Meta controls Quest windows. Room can’t save their positions.";
         if (relay()) hint = movieVisible ? "Hide the window to end sharing." : "Open the receiver before sharing a window.";
-        if (mode == 2) hint = "Spread your fingers, face the panel, then close and twist.";
-        if (mode == 1) hint = relay() ? "Point, extend your finger and dip your wrist. Fist to move."
-                : "Point and tap · Fist to move or twist · Two-finger swipe to rotate";
+        if (mode == 2) hint = "Face palm toward panel, close and twist.";
+        if (mode == 1) hint = "Point to tap · Reach with an open hand to grab";
         if (aim > 0) {
             hint = switch (aim) {
-                case 5 -> "Aim aligned. Recenter clears all adjustments.";
+                case 5 -> "Aim aligned. Recenter clears alignment.";
                 case 6 -> "Alignment timed out. Your previous aim is unchanged.";
                 default -> "Aim at the dot above. Keep your hand still.";
             };
         }
         boolean showNotice = expires != 0 && aim == 0;
-        text(showNotice ? n.text : hint, 855, row, 23, showNotice ? PAPER : SOFT, 746);
+        text(showNotice ? n.text : hint, orbit ? 746 : 855, row, 23, showNotice ? PAPER : SOFT, orbit ? 554 : 746);
+        if (orbit) {
+            box(1040, 536, 200, 54, 18, SEA);
+            sliders(1086, 563);
+            text("Tune", 1163, 563, 25, MINT, 110);
+            targets.add(new Target(1040, 536, 200, 54, 18, () -> {
+                tuningTab = mode == 0 ? 3 : mode;
+                testTaps = 0;
+                return 11;
+            }));
+        }
 
         int dy = orbit ? 14 : 0;
         box(40, 584 + dy, 440, 96, 24, MINT);

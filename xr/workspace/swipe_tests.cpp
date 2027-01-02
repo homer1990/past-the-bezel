@@ -103,7 +103,8 @@ void axes(int rate,int hand) {
 void transfer() {
     Trial t(90,1,true);
     t.point();
-    expect(t.space.palmArmed() && &t.space.active()==&t.space.media(), "Media aim failed");
+    expect(t.space.palmPointer() && !t.space.palmArmed() && &t.space.active()==&t.space.media(),
+           "Media point missed or gave a fist ownership");
     // The pair is now pointing at the launcher. Continue on the first panel.
     t.pair(0,-.41f,0);
     expect(t.space.swiping() && t.space.mediaOnTop(), "Lost indicated panel on second finger");
@@ -116,6 +117,27 @@ void transfer() {
     expect(std::abs(t.target.pose().orientation.y-before.y)<.0001f, "Gap introduced a rotation jump");
     t.pair(0,0,.15f,false,false);
     expect(!t.space.swiping() && !t.space.palmPointer(), "Long dropout retained capture");
+}
+
+void sensitivity() {
+    for (int percent : {50,100,150,200}) {
+        Trial t(90,1);
+        Sensitivity s;
+        s.set(Sensitivity::swipeTurn,percent);
+        s.set(Sensitivity::reachTilt,50);
+        s.set(Sensitivity::reachRoll,200);
+        t.space.setSensitivity(s);
+        t.pair(0,0);
+        t.pair(.007f,0);
+        expect(t.target.pose().orientation.w==1, "Swipe sensitivity removed the dead zone");
+        t.pair(.058f,0,.4f);
+        const float expected = std::sin(.2f*percent/100);
+        expect(std::abs(t.target.pose().orientation.y-expected)<.0001f, "Wrong horizontal swipe gain");
+        t.pair(0,-.058f,.4f);
+        expect(std::abs(t.target.pose().orientation.x-expected)<.0001f, "Wrong vertical swipe gain");
+        t.pair(0,0);
+        expect(t.target.pose().orientation.w==1, "Scaled swipe left drift");
+    }
 }
 
 void upright() {
@@ -137,6 +159,7 @@ void upright() {
 int main() {
     for (int hz : {60,72,90,120}) for (int hand : {0,1}) axes(hz,hand);
     transfer();
+    sensitivity();
     upright();
     std::cout << "PASS two-finger turns, tilt, handoff, depth, release and tracking recovery\n";
 }

@@ -28,6 +28,16 @@ class ReachSample {
                             : XrQuaternionf{1,0,0,0};
     }
 
+    // Measure against this hand's length and width. A relaxed thumb
+    // alongside the index is enough. A short curl or a thumb tucked
+    // across the palm should not start a reach.
+    static bool thumbOpen(Vec wrist, Vec index, Vec little, Vec base, Vec tip) {
+        const auto across = delta(little,index);
+        const float hand = length(delta(index,wrist));
+        return length(delta(tip,base)) >= .55f*hand && length(delta(tip,wrist)) >= .8f*hand &&
+               dot(delta(tip,index),across) <= .18f*dot(across,across);
+    }
+
     // Both extended fingers steer the ray equally, even if the middle
     // finger is longer. Reject a V sign and fingers crossing at an angle.
     static std::optional<XrPosef> pairedAim(const std::array<Vec,4>& knuckles,
@@ -45,13 +55,20 @@ class ReachSample {
     }
 
 public:
+    struct Thumb {
+        std::optional<Vec> base, tip;
+        bool tracked;
+    };
+
     void cancel() { *this = {}; }
 
     // Omit a tip when either member of that knuckle/tip pair is missing.
-    // Only a complete knuckle frame can start a grip or sustain a twist.
+    // The little knuckle remains the roll reference even if the ring
+    // knuckle is missing or the little fingertip is hidden.
     std::optional<Sample> update(Vec wrist, const std::array<Vec,4>& knuckles,
                                  const FingerTips& tips, bool complete, bool indexTracked,
-                                 bool middleTracked = true) {
+                                 bool middleTracked = true, Thumb thumb = {},
+                                 std::optional<Vec> gripLittle = {}) {
         const bool continuing = pointing_;
         const unsigned unfolding = unfolding_;
         pointing_ = false;
@@ -61,6 +78,29 @@ public:
             if (full) full->shape = Sample::obscured;
             return full;
         };
+        auto distance = [&](Vec p) { return length(delta(p,wrist)); };
+        // Only the thumb, index and middle close the grip. A single pinch
+        // cannot satisfy both curls. Valid estimated tips are useful here
+        // because curled fingers often disappear behind the palm.
+        auto closedFinger = [&](int i) {
+            const float size = distance(knuckles[i]);
+            return tips[i] && size >= .025f && size <= .16f && distance(*tips[i]) < 1.20f*size;
+        };
+        if (closedFinger(0) && closedFinger(1)) {
+            pairing_ = false;
+            if (complete || tips[3]) gripLittle = knuckles[3];
+            if (!gripLittle || distance(*gripLittle) > .16f) return {};
+            if (!full) {
+                const auto grip = palmGrip(wrist,knuckles[0],*gripLittle);
+                if (!grip) return {};
+                full = Sample{Sample::obscured,{},*grip};
+            }
+            if (!thumb.base || !thumb.tip || !std::isfinite(distance(*thumb.base)) ||
+                !std::isfinite(distance(*thumb.tip))) return obscured();
+            full->shape = unfolding || thumbOpen(wrist,knuckles[0],*gripLittle,*thumb.base,*thumb.tip)
+                        ? Sample::open : Sample::fist;
+            return full;
+        }
         // A missing middle finger during a swipe must not become a poke.
         // Keep only the classification across the gap, never a stale pose.
         const bool pairTracked = full && tips[0] && tips[1] && tips[2] && tips[3] &&
@@ -68,12 +108,19 @@ public:
         if (pairing_ && !pairTracked) return obscured();
         const bool wasPair = pairing_;
         pairing_ = false;
+        // The general palm classifier can count other curled fingers.
+        // Do not let them substitute for the middle in Reach.
         if (full && full->shape == Sample::fist) {
-            if (unfolding) full->shape = Sample::open; // Aborted swipe releases the target.
+            full->shape = tips[1] ? Sample::open : Sample::obscured;
             return full;
         }
         if (!tips[0] || !indexTracked) return obscured();
-        auto distance = [&](Vec p) { return length(delta(p,wrist)); };
+        if (full && full->shape == Sample::spread) {
+            if (!middleTracked || !thumb.tracked || !thumb.base || !thumb.tip ||
+                !thumbOpen(wrist,knuckles[0],knuckles[3],*thumb.base,*thumb.tip))
+                full->shape = Sample::open;
+            return full;
+        }
         // The ordinary point rule permits two bent fingers. Check for a
         // parallel index and middle before accepting a single-finger ray.
         const float extended = wasPair ? 1.30f : 1.36f;

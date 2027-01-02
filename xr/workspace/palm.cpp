@@ -6,9 +6,11 @@
 #include "palm.hpp"
 #include "alignment.hpp"
 #include "orbit.hpp"
+#include "wipe.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace ptb {
 namespace {
@@ -78,11 +80,11 @@ XrPosef followGrip(XrPosef previous, XrPosef current, float dt) {
 }
 } // namespace
 
-std::optional<Sample> samplePalm(Vec wrist, const std::array<Vec, 4>& knuckles,
-                                  const FingerTips& tips) {
+std::optional<XrPosef> palmGrip(Vec wrist, Vec index, Vec little) {
     // Orientation comes from the rigid part of the hand. Curling the index
     // finger moves its aim ray, but never changes the frame used for a twist.
-    const auto a = subtract(knuckles[0], wrist), b = subtract(knuckles[3], wrist);
+    const auto a = subtract(index, wrist), b = subtract(little, wrist);
+    if (!(length(a) >= .025f && length(b) >= .025f)) return {};
     const Vec along{a.x+b.x, a.y+b.y, a.z+b.z};
     if (length(along) < .05f) return {};
     const auto swing = align(forward, unit(along));
@@ -90,25 +92,49 @@ std::optional<Sample> samplePalm(Vec wrist, const std::array<Vec, 4>& knuckles,
     if (std::hypot(across.x, across.y) < .02f) return {};
     const float half = .5f * std::atan2(across.y, across.x);
     const auto frame = compose(swing, {0, 0, std::sin(half), std::cos(half)});
-    Sample sample{Sample::curling, {}, {frame, wrist}};
+    return XrPosef{frame,wrist};
+}
 
-    // Normalize separately for each finger. A pointing index and two bent
-    // fingers distinguish Reach from an open hand and normal pinch aiming.
+std::optional<Sample> samplePalm(Vec wrist, const std::array<Vec, 4>& knuckles,
+                                  const FingerTips& tips) {
+    const auto grip = palmGrip(wrist,knuckles[0],knuckles[3]);
+    if (!grip) return {};
+    Sample sample{Sample::curling, {}, *grip};
+
+    // Normalize separately for each finger. The driver also checks thumb
+    // extension before handing an open Reach pose to the workspace.
     int bent = 0, straight = 0, known = 0;
-    float index = 0;
+    std::array<float,4> reaches{};
     for (int i = 0; i < 4; ++i) {
         const float base = length(subtract(knuckles[i], wrist));
         if (base < .025f) return {};
         if (!tips[i]) continue;
         const float reach = length(subtract(*tips[i], wrist)) / base;
-        if (i == 0) index = reach;
-        else {
+        reaches[i] = reach;
+        if (i != 0) {
             ++known;
             bent += reach < 1.33f;
             straight += reach > 1.4f;
         }
     }
-    if (index > 1.36f && bent >= 2) {
+    const auto [index,middle,ring,little] = reaches;
+    // Let the shorter outside fingers relax. Keep at least one beyond
+    // the two-finger swipe's folded threshold. No finger spacing or palm
+    // orientation is required, so a sideways, thumb-up reach works too.
+    if (index > 1.36f && middle > 1.36f && ring > 1.26f && little > 1.26f &&
+        std::max(ring,little) >= 1.33f) {
+        // Aim along the fingers from their centroid. The separate legacy
+        // Palm mode still aims perpendicular to the palm.
+        Vec center{}, direction{};
+        for (int i=0; i<4; ++i) {
+            const auto tip = *tips[i], d = unit(subtract(tip,knuckles[i]));
+            center = {center.x+.25f*tip.x,center.y+.25f*tip.y,center.z+.25f*tip.z};
+            direction = {direction.x+d.x,direction.y+d.y,direction.z+d.z};
+        }
+        if (length(direction) < 2.f) return {};
+        sample.aim = {align(forward,unit(direction)),center};
+        sample.shape = Sample::spread;
+    } else if (index > 1.36f && bent >= 2) {
         const auto ray = subtract(*tips[0], knuckles[0]);
         sample.aim = {align(forward, unit(ray)), *tips[0]};
         sample.shape = Sample::point;
@@ -145,17 +171,19 @@ std::optional<Sample> sampleLegacyPalm(XrPosef palm, Vec wrist,
                   known < 3 ? Sample::obscured : Sample::curling, palm, palm};
 }
 
-void PointingFilter::update(Input& input, float dt) {
+void PointingFilter::update(Input& input, float dt, const Sensitivity& settings) {
     for (int i=0; i<2; ++i) {
         auto& sample = input.hands[i].palmSample;
         auto& last = previous_[i];
-        if (!sample || sample->shape != Sample::point || dt <= 0 || dt > .05f) {
+        const bool spread = sample && sample->shape == Sample::spread;
+        if (!sample || (!spread && sample->shape != Sample::point) || dt <= 0 || dt > .05f) {
             last.reset();
             continue;
         }
         auto& q = sample->aim.orientation;
         const auto d = rotate(q, forward);
-        if (!last) {
+        if (!last || spread_[i] != spread) {
+            spread_[i] = spread;
             last = d;
             continue;
         }
@@ -163,7 +191,8 @@ void PointingFilter::update(Input& input, float dt) {
         // an icon. Follow deliberate turns immediately and settle at rest.
         const Vec delta = subtract(d, *last);
         const float turn = std::clamp((length(delta)-.035f)/.10f, 0.f, 1.f);
-        const float weight = 1.f - (1.f-turn)*std::exp(-dt/.045f);
+        const float tau = .045f*settings.gain(Sensitivity::smoothing);
+        const float weight = 1.f - (1.f-turn)*std::exp(-dt/tau);
         last = unit({last->x+weight*delta.x, last->y+weight*delta.y, last->z+weight*delta.z});
         q = align(forward, *last);
     }
@@ -183,7 +212,7 @@ void PalmGrab::startSwipe(Placement& target, Vec tip, const XrPosef& head) {
     pointer_ = target.offset(0,0,.003f);
 }
 
-void PalmGrab::swipe(Placement& target, Vec tip, Vec eye, float dt) {
+void PalmGrab::swipe(Placement& target, Vec tip, Vec eye, float dt, float gain) {
     // Measure both fingertips' midpoint in the view axes at capture. A
     // head turn cannot steer the panel. Ignore depth and tiny movements.
     const auto step = subtract(tip,swipeTip_);
@@ -191,7 +220,7 @@ void PalmGrab::swipe(Placement& target, Vec tip, Vec eye, float dt) {
     swipeTip_ = {swipeTip_.x+step.x*weight, swipeTip_.y+step.y*weight, swipeTip_.z+step.z*weight};
     const auto d = rotate(inverse(swipeView_),subtract(swipeTip_,swipeStart_));
     const float travel = std::hypot(d.x,d.y);
-    const float angle = std::clamp((travel-.008f)*8.f,0.f,1.22f);
+    const float angle = std::clamp((travel-.008f)*8.f*gain,0.f,1.22f);
     // Turn the visible face toward the swipe. Always recompute from the
     // original pose, so moving back to the starting point undoes the turn.
     const float scale = travel > 0 ? std::sin(angle/2)/travel : 0;
@@ -202,10 +231,56 @@ void PalmGrab::swipe(Placement& target, Vec tip, Vec eye, float dt) {
     pointer_ = target.offset(0,0,.003f);
 }
 
+void PalmGrab::turn(Placement& target, XrQuaternionf delta, Vec eye, const Sensitivity& settings) {
+    auto turn = legacy_ ? delta : compose(compose(align_, delta), inverse(align_));
+    auto base = panelStart_.orientation;
+    const float tilt = settings.gain(legacy_ ? Sensitivity::palmTurn : Sensitivity::reachTilt);
+    const float roll = settings.gain(legacy_ ? Sensitivity::palmTurn : Sensitivity::reachRoll);
+    if (tilt != 1 || roll != 1) {
+        // Decompose the hand delta into swing and twist about the original
+        // panel normal. Neither axis depends on the previous rendered pose.
+        const Vec normal = rotate(base,forward);
+        const float twist = dot({turn.x,turn.y,turn.z},normal);
+        const float scalar = turn.w;
+        if (std::hypot(twist,scalar) < 1e-5f) return; // Undefined roll at 180° tilt.
+        if (tilt != 1) {
+            const auto q = normalized(normal.x*twist,normal.y*twist,normal.z*twist,scalar);
+            const auto swing = compose(turn,inverse(q));
+            const float size = length({swing.x,swing.y,swing.z});
+            const float half = std::atan2(size,swing.w)*tilt;
+            // A gain above unity must not wrap through the hidden side.
+            if (half >= std::numbers::pi_v<float>/2) return;
+            const float scale = size > 1e-6f ? std::sin(half)/size : tilt;
+            turn = compose({swing.x*scale,swing.y*scale,swing.z*scale,std::cos(half)},q);
+        }
+        if (roll != 1) {
+            // q and -q differ by pi in half-angle. Choose the equivalent
+            // reading closest to the last one, even across a wrist half-turn.
+            constexpr float pi = std::numbers::pi_v<float>;
+            const float measured = std::atan2(twist,scalar);
+            halfRoll_ = measured + pi*std::round((halfRoll_-measured)/pi);
+            // Apply just the extra roll to the starting panel so changing
+            // roll sensitivity cannot steer the surface normal.
+            const float extra = halfRoll_*(roll-1)*(legacy_ ? 1.f : 2.f);
+            const float s = std::sin(extra);
+            base = compose({normal.x*s,normal.y*s,normal.z*s,std::cos(extra)},base);
+        }
+    }
+    // At unity these are the original one (Palm) or two (Reach) rotations.
+    const auto halfway = compose(turn,base);
+    const auto result = legacy_ ? halfway : compose(turn,halfway);
+    const auto toPanel = subtract(target.position_,eye);
+    const float minimum = .05f*length(toPanel);
+    auto visible = [&](XrQuaternionf q) { return dot(toPanel,rotate(q,forward)) > minimum; };
+    if (visible(result) && (legacy_ || visible(halfway))) target.orientation_ = result;
+}
+
 bool PalmGrab::update(const Input& in, float dt, Placement& board, Placement* media,
-                      bool mediaFront, bool legacy, bool retainTap) {
+                      bool mediaFront, bool legacy, bool retainTap, const Sensitivity& settings) {
     dt = std::clamp(dt, 0.f, .05f);
-    const auto ready = legacy ? Sample::spread : Sample::point;
+    auto ready = [legacy](Sample::Shape shape) {
+        return shape == Sample::spread || (!legacy && shape == Sample::point);
+    };
     auto sampleFor = [legacy](const Hand& hand) -> const std::optional<Sample>& {
         return legacy ? hand.legacyPalm : hand.palmSample;
     };
@@ -238,7 +313,7 @@ bool PalmGrab::update(const Input& in, float dt, Placement& board, Placement* me
             auto& target = media_ ? *media : board;
             if (target.room_.outlined) return release();
             if (gap_ > 0) startSwipe(target,s->aim.position,*in.head);
-            else swipe(target,s->aim.position,in.head->position,dt);
+            else swipe(target,s->aim.position,in.head->position,dt,settings.gain(Sensitivity::swipeTurn));
             gap_ = 0;
             return true;
         }
@@ -248,8 +323,21 @@ bool PalmGrab::update(const Input& in, float dt, Placement& board, Placement* me
             if (holding_) {
                 filteredGrip_ = handStart_ = s->grip;
                 panelStart_ = (media_ ? *media : board).pose();
-            } else if (s->shape != ready) return release();
+                halfRoll_ = 0;
+            } else if (s->shape != (spread_ ? Sample::spread : Sample::point)) return release();
             gap_ = 0;
+        }
+        if (!holding_ && !legacy && canGrab()) {
+            if (wipePose(h,in.head->position)) return release();
+            // Fingers close at different speeds. A fleeting partial hand,
+            // point or pair must not poke, rotate, or retarget the window.
+            if (s->shape != Sample::spread && s->shape != Sample::fist) {
+                clear();
+                transition_ += dt;
+                const bool pointing = s->shape == Sample::point || s->shape == Sample::pair;
+                if (transition_ > (pointing ? .12f : .30f)) return release();
+                return true;
+            }
         }
     }
 
@@ -258,7 +346,9 @@ bool PalmGrab::update(const Input& in, float dt, Placement& board, Placement* me
         const auto& s = sampleFor(h);
         if (!s || h.center || h.grip.value_or(0) > .35f) return false;
         const bool pair = !legacy && s->shape == Sample::pair;
-        if (!pair && s->shape != ready) return false;
+        const bool spread = s->shape == Sample::spread;
+        if (!pair && !ready(s->shape)) return false;
+        if (spread && !legacy && wipePose(h,in.head->position)) return false;
         auto aim = s->aim;
         if (pair) {
             // Upright fingers can cover the window visually even when
@@ -269,8 +359,9 @@ bool PalmGrab::update(const Input& in, float dt, Placement& board, Placement* me
                 aim = {align(forward,unit(sight)),in.head->position};
         }
         const int last = owner_ == id && layout == layout_ ? slot_ : -1;
-        const auto onMedia = media ? media->hit(aim, in.toolbar && !legacy && !pair, -1, !legacy && !pair) : std::nullopt;
-        const auto onBoard = board.hit(aim, false, onMedia ? -1 : last, !legacy && !pair);
+        const bool point = s->shape == Sample::point;
+        const auto onMedia = media ? media->hit(aim, in.toolbar && point, -1, point) : std::nullopt;
+        const auto onBoard = board.hit(aim, false, onMedia ? -1 : last, point);
         // A visible surface wins over empty space between the models.
         const bool movie = onMedia && (!onBoard || onBoard->assisted || onMedia->distance < onBoard->distance ||
                                       (onMedia->distance == onBoard->distance && mediaFront));
@@ -285,12 +376,13 @@ bool PalmGrab::update(const Input& in, float dt, Placement& board, Placement* me
         auto& target = movie ? *media : board;
         if (pair && target.room_.outlined) return false;
         clear();
-        if (owner_ != id || media_ != movie || layout_ != layout || paired_ != pair ||
+        if (owner_ != id || media_ != movie || layout_ != layout || paired_ != pair || spread_ != spread ||
             (pair && length(subtract(s->aim.position,swipeStart_)) > .016f)) {
             dwell_ = 0;
             if (pair) swipeStart_ = s->aim.position;
         }
         paired_ = pair;
+        spread_ = spread;
         owner_ = id;
         media_ = movie;
         legacy_ = legacy;
@@ -301,7 +393,7 @@ bool PalmGrab::update(const Input& in, float dt, Placement& board, Placement* me
         else dwell_ = 0;
         // This is the only pick for this frame. Hover, cursor and poke
         // share its exact 3D contact and window-relative reference.
-        target.point_ = pair ? std::nullopt : hit;
+        target.point_ = point || legacy ? hit : std::nullopt;
         target.optical_ = true;
         const auto o = aim.position;
         const auto d = rotate(aim.orientation, forward);
@@ -329,7 +421,7 @@ bool PalmGrab::update(const Input& in, float dt, Placement& board, Placement* me
         // Raising the middle finger changes the ray. Preserve a window
         // already indicated by a settled single point through that change.
         auto& target = media_ ? *media : board;
-        if (!paired_ && armed() && pointer_ && !target.room_.outlined) {
+        if (!paired_ && !spread_ && armed() && pointer_ && !target.room_.outlined) {
             startSwipe(target,sample->aim.position,*in.head);
             board.preferred_ = owner_;
             if (media) media->preferred_ = owner_;
@@ -338,7 +430,7 @@ bool PalmGrab::update(const Input& in, float dt, Placement& board, Placement* me
         if (preview(owner_)) return true;
         return release();
     }
-    if (!holding_ && sample->shape == ready) {
+    if (!holding_ && ready(sample->shape)) {
         // Re-evaluate the closest surface until closure begins. Hand
         // preference only changes on an actual action.
         if (owner_ != preferred && preview(preferred)) return true;
@@ -362,10 +454,12 @@ bool PalmGrab::update(const Input& in, float dt, Placement& board, Placement* me
             return true;
         }
         if (sample->shape != Sample::fist) return true;
+        if (!canGrab()) return release();
         if (target.room_.outlined) target.bringForward(in.head->position);
         target.room_.initial = false;
         filteredGrip_ = handStart_ = hand;
         panelStart_ = target.pose();
+        halfRoll_ = 0;
         if (!legacy)
             align_ = align(rotate(hand.orientation, forward), rotate(panelStart_.orientation, forward));
         transition_ = 0;
@@ -391,30 +485,20 @@ bool PalmGrab::update(const Input& in, float dt, Placement& board, Placement* me
     }
 
     // Apply gain once to displacement from the grab pose. Rotation stays
-    // about the panel centre. Original Palm still uses the raw pose delta.
+    // about the panel centre. Original Palm uses the raw pose at 100%.
     if (!legacy) filteredGrip_ = followGrip(filteredGrip_, hand, dt);
     const auto& grip = legacy ? hand : filteredGrip_;
-    const float gain = legacy ? 1.f : 1.6f;
+    const float gain = legacy ? settings.gain(Sensitivity::palmMove) :
+                               1.6f*settings.gain(Sensitivity::reachMove);
     const auto p = panelStart_.position, d = subtract(grip.position, handStart_.position);
     const Vec next{p.x+gain*d.x, p.y+gain*d.y, p.z+gain*d.z};
     const auto eye = in.head->position;
     const float depth = length(subtract(eye, next));
-    const auto delta = compose(grip.orientation, inverse(handStart_.orientation));
-    // Squaring a unit quaternion doubles tilt and roll continuously, even
-    // across a half turn and for either sign of the same hand orientation.
-    const auto aligned = legacy ? delta : compose(compose(align_, delta), inverse(align_));
-    const auto halfway = compose(aligned, panelStart_.orientation);
-    const auto r = legacy ? halfway : compose(aligned, halfway);
     // Keep the front face accessible and respect the normal depth limits.
     // A depth limit never freezes wrist rotation, and an extreme tilt
     // never freezes translation. Keep just enough front face to grab again.
     if (depth >= .35f && depth <= 5) target.position_ = next;
-    const auto toPanel = subtract(target.position_, eye);
-    // Check halfway too, so very large tilts cannot cross the hidden side
-    // and suddenly reappear at the opposite edge.
-    const float minimum = .05f*length(toPanel);
-    auto visible = [&](XrQuaternionf q) { return dot(toPanel, rotate(q, forward)) > minimum; };
-    if (visible(r) && (legacy || visible(halfway))) target.orientation_ = r;
+    turn(target,compose(grip.orientation, inverse(handStart_.orientation)),eye,settings);
     // A closed hand has no pointing ray. The coral marker indicates
     // the centre of rotation until a fresh aim is measured.
     pointer_ = target.offset(0, 0, .003f);

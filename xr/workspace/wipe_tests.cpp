@@ -16,7 +16,7 @@ void expect(bool pass, const char* message) {
 
 struct Gesture {
     ptb::Wipe wipe;
-    float dt;
+    float dt, sensitivity = 1.f;
     int hand, closes = 0, frames = 0;
     Gesture(int hz, int side) : dt(1.f/hz), hand(side) {}
 
@@ -25,7 +25,7 @@ struct Gesture {
         const float sign = (++frames % 2) ? 1.f : -1.f;
         auto point = [&](float y) { return XrVector3f{side*.25f+x,y,-.55f+z}; };
         XrPosef aim{{0,0,sign*std::sin(.5f*roll),sign*std::cos(.5f*roll)},point(.15f-palm)};
-        if (wipe.update(hand,aim,point(.10f-wrist),point(.19f-knuckle),dt)) ++closes;
+        if (wipe.update(hand,aim,point(.10f-wrist),point(.19f-knuckle),dt,sensitivity)) ++closes;
     }
 
     void stroke(float start, float end, float seconds) {
@@ -101,6 +101,34 @@ void interrupted() {
         expect(g->closes == 1, "Failed to rearm after interruption");
     }
 }
+
+void sensitivity(int hz) {
+    auto closes = [hz](float gain, float distance, float lag=0.f) {
+        Gesture g(hz,1);
+        g.sensitivity = gain;
+        g.settle();
+        const int n = int(std::ceil(.3f*hz));
+        for (int i=1; i<=n; ++i) {
+            const float t = float(i)/n;
+            g.sample(distance*t,(distance-lag)*t,distance*t);
+        }
+        return g.closes;
+    };
+    expect(closes(2,.14f)==1 && !closes(1,.14f), "Short wipe ignored sensitivity");
+    expect(closes(1,.21f)==1 && !closes(.5f,.21f) && closes(.5f,.27f)==1,
+           "Long wipe ignored sensitivity");
+    expect(!closes(2,.14f,.035f), "Sensitive wipe skipped wrist confirmation");
+    expect(!closes(100,.10f) && !closes(std::numeric_limits<float>::quiet_NaN(),.14f),
+           "Invalid sensitivity allowed a short wipe");
+    Gesture jitter(hz,0);
+    jitter.sensitivity = 2;
+    jitter.settle();
+    for (int i=0; i<hz; ++i) {
+        const float y = i%2 ? .006f : -.006f;
+        jitter.sample(y,y,y);
+    }
+    expect(!jitter.closes && jitter.wipe.armed(), "Palm jitter disturbed a steady hold");
+}
 } // namespace
 
 int main() {
@@ -108,6 +136,7 @@ int main() {
         deliberate(hz,0);
         deliberate(hz,1);
         reject(hz);
+        sensitivity(hz);
     }
     interrupted();
     std::cout << "PASS downward wipe, both hands, frame rates, rejection and reacquisition\n";

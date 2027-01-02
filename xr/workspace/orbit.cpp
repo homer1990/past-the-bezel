@@ -14,6 +14,8 @@ using Vec = XrVector3f;
 using Mesh = std::vector<OrbitVertex>;
 // All app-kind nibbles are 0..10. The full-screen modal uses no app slots.
 constexpr std::uint32_t exitPrompt = 0xffffffffu;
+constexpr std::uint32_t firstTuning = 0xfffffffbu; // Four pages, every nibble > 10.
+constexpr int tuningRows[] = {3,4,2,4};
 constexpr float labelY = -76, labelZ = 28;
 constexpr int labelWidth = 256, labelHeight = 42;
 
@@ -36,13 +38,11 @@ constexpr Control controls[] = {
     {934,110,88,66,20}, {1152,110,88,66,20},
     {201,536,120,54,18}, {331,536,120,54,18},
     {40,598,440,96,24}, {496,598,408,96,24}, {920,598,320,96,24},
+    {1040,536,200,54,18},
 };
 constexpr Control prompt[] = {{302,376,326,100,26}, {652,376,326,100,26}};
 
-void snapControl(OrbitHit& hit, bool modal) {
-    const std::span<const Control> buttons = modal ? std::span<const Control>(prompt)
-                                                   : std::span<const Control>(controls);
-    int id = modal ? std::size(controls) : 0;
+void snapControl(OrbitHit& hit, std::span<const Control> buttons, int id = 0) {
     for (const auto& b : buttons) {
         if (b.contains(hit.x, hit.y)) {
             hit.control = id;
@@ -51,6 +51,17 @@ void snapControl(OrbitHit& hit, bool modal) {
         }
         ++id;
     }
+}
+
+void snapTuning(OrbitHit& hit, int tab) {
+    std::array<Control,14> buttons{{{786,20,218,78,22}, {1020,20,220,78,22}}};
+    int n = 2;
+    for (int i=0; i<4; ++i) buttons[n++] = {40+i*304,124,288,78,20};
+    for (int i=0; i<tuningRows[tab]; ++i)
+        for (int x : {676,1108}) buttons[n++] = {x,227+i*116,120,82,19};
+    if (tab == 0) buttons[n++] = {40,565,1200,102,22};
+    // Include the tab in the identity. A press never straddles two pages.
+    snapControl(hit,std::span(buttons).first(n),std::size(controls)+std::size(prompt)+14*tab);
 }
 
 // The outside stations face inwards. Front and back rows have different
@@ -131,6 +142,10 @@ std::span<const OrbitVertex> OrbitScene::changes(int hovered) {
         decal(vertices_,flat,{},256,200,768,320);
         return vertices_;
     }
+    if (layout_ >= firstTuning) {
+        decal(vertices_,flat,{},0,0,1280,720);
+        return vertices_;
+    }
     decal(vertices_,flat,{0,266,0},0,0,1280,188);
     decal(vertices_,flat,{0,-256,0},0,512,1280,208);
     if (!layout_) decal(vertices_,flat,{0,10,0},80,308,1120,84);
@@ -162,7 +177,13 @@ std::optional<OrbitHit> OrbitScene::hit(Vec eye, Vec d, int previousSlot, bool s
     if (layout_ == exitPrompt) {
         if (x>=256 && x<1024 && y>=200 && y<520)
             best = OrbitHit{static_cast<int>(x),static_cast<int>(y),-1,t,flat,flat};
-        if (best && snap) snapControl(*best,true);
+        if (best && snap) snapControl(*best,prompt,std::size(controls));
+        return best;
+    }
+    if (layout_ >= firstTuning) {
+        if (x>=8 && x<1272 && y>=4 && y<712)
+            best = OrbitHit{static_cast<int>(x),static_cast<int>(y),-1,t,flat,flat};
+        if (best && snap) snapTuning(*best,layout_-firstTuning);
         return best;
     }
     if (x>=8 && x<1272 && ((y>=4 && y<187) || (y>=527 && y<712)))
@@ -207,7 +228,7 @@ std::optional<OrbitHit> OrbitScene::hit(Vec eye, Vec d, int previousSlot, bool s
     // Prefer every real contact over a near miss, including a different
     // model's label or a control behind the old station.
     if (best) {
-        if (snap && best->slot < 0) snapControl(*best,false);
+        if (snap && best->slot < 0) snapControl(*best,controls);
         return best;
     }
     if (previousSlot >= 0 && previousSlot < 8)

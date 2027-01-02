@@ -33,6 +33,9 @@ void Board::open(void* vm, void* activity) {
 #ifdef PTB_ORBIT
     drawOrbit_ = env_->GetMethodID(cls, "drawOrbit", "(Ljava/nio/ByteBuffer;ZZZII)I");
     require(drawOrbit_, "No Orbit atlas painter");
+    sensitivity_ = env_->GetMethodID(cls, "handSensitivity", "()[I");
+    require(sensitivity_, "No hand sensitivity settings");
+    readSensitivity();
 #endif
 #ifdef PTB_RELAY
     status_ = env_->GetMethodID(cls, "drawRelayStatus", "(Ljava/nio/ByteBuffer;I)V");
@@ -55,6 +58,19 @@ std::span<const std::uint8_t> Board::relayStatus(int status) {
 #endif
 
 #ifdef PTB_ORBIT
+void Board::readSensitivity() {
+    auto values = static_cast<jintArray>(env_->CallObjectMethod(activity_,sensitivity_));
+    require(values, "Cannot read hand sensitivity");
+    std::array<jint, Sensitivity::count> data{};
+    const auto length = env_->GetArrayLength(values);
+    if (length == Sensitivity::count)
+        env_->GetIntArrayRegion(values,0,length,data.data());
+    env_->DeleteLocalRef(values);
+    require(length == Sensitivity::count, "Unexpected hand sensitivity count");
+    for (int i=0; i<Sensitivity::count; ++i)
+        settings_.set(static_cast<Sensitivity::Key>(i),data[i]);
+}
+
 bool Board::spatialDataAllowed() {
     auto cls = env_->GetObjectClass(activity_);
     auto method = cls ? env_->GetMethodID(cls,"spatialDataAllowed","()Z") : nullptr;
@@ -68,7 +84,11 @@ bool Board::spatialDataAllowed() {
 
 Command Board::select(int x, int y) {
     int code = env_->CallIntMethod(activity_, select_, x, y);
-    require(code >= 0 && code <= (orbit_ ? 10 : 5), "Invalid Room command");
+    require(code >= 0 && code <= static_cast<int>(orbit_ ? Command::adjustTuning : Command::toggleFollow),
+            "Invalid Room command");
+#ifdef PTB_ORBIT
+    if (code == static_cast<int>(Command::adjustTuning)) readSensitivity();
+#endif
     if (code) dirty_ = true;
     return static_cast<Command>(code);
 }

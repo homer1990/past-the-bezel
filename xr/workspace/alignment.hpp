@@ -11,7 +11,7 @@ namespace ptb {
 
 // Shared with the Orbit header in RoomActivity. Each hand has independent
 // angular corrections for the runtime cursor, index and open-palm rays.
-enum class AimDisplay { idle, leftCursor, rightCursor, leftGesture, rightGesture, aligned, expired, confirmExit };
+enum class AimDisplay { idle, leftCursor, rightCursor, leftGesture, rightGesture, aligned, expired, confirmExit, tuning };
 
 class AimAlignment {
 public:

@@ -5,12 +5,27 @@
 
 #pragma once
 
-#include <openxr/openxr.h>
+#include "panel/placement.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
 
 namespace ptb {
+
+// Reserve an upright hand facing out for wiping. The knuckles point
+// toward the target during an ordinary open-hand reach.
+inline bool wipePose(const Hand& h, XrVector3f eye) {
+    if (!h.wipeKnuckle || !h.legacyPalm || !h.palmSample ||
+        h.legacyPalm->shape != Hand::PalmSample::spread ||
+        h.wipeKnuckle->y < h.palmSample->grip.position.y + .025f) return false;
+    const auto& palm = h.legacyPalm->aim;
+    const auto q = palm.orientation;
+    const auto p = palm.position;
+    const float x = p.x-eye.x, y = p.y-eye.y, z = p.z-eye.z;
+    const float outward = -2*(q.x*q.z+q.w*q.y)*x - 2*(q.y*q.z-q.w*q.x)*y
+        + (2*(q.x*q.x+q.y*q.y)-1)*z;
+    return outward >= .55f * std::hypot(x,y,z);
+}
 
 // The caller selects the panel and supplies consecutive open-hand samples.
 // Cancel on hand loss or a change of target. LOCAL space is in metres, Y up.
@@ -27,7 +42,7 @@ public:
     void cancel() { *this = {}; }
     bool armed() const { return armed_; }
 
-    bool update(int hand, XrPosef palmAim, Vec wrist, Vec knuckle, float dt) {
+    bool update(int hand, XrPosef palmAim, Vec wrist, Vec knuckle, float dt, float sensitivity = 1.f) {
         const Joints now{palmAim.position, wrist, knuckle};
         const auto q = palmAim.orientation;
         if (hand < 0 || hand > 1 || !(dt > 0 && dt <= .06f) ||
@@ -86,7 +101,10 @@ public:
             start();
             return false;
         }
-        if (down < .18f || -travel[1].y < .16f || -travel[2].y < .16f) return false;
+        // Even at maximum sensitivity require about 13 cm of palm travel
+        // with both the wrist and knuckle following the same stroke.
+        const float scale = std::isfinite(sensitivity) ? 1.f/std::sqrt(std::clamp(sensitivity,.5f,2.f)) : 1.f;
+        if (down < .18f*scale || -travel[1].y < .16f*scale || -travel[2].y < .16f*scale) return false;
         const bool deliberate = elapsed_ >= .07f;
         cancel();
         return deliberate;

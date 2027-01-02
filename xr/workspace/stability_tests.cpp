@@ -92,7 +92,7 @@ void tracking() {
     f.space.update(f.input,.11f,f);
     f.sample(Sample::point,-139,108,.043f);
     expect(!f.clicks, "A long display interval completed a poke");
-    f.settle();
+    for (int i=0; i<24; ++i) f.sample(Sample::spread,-139,108);
     f.sample(Sample::fist,-139,108);
     f.gap(4);
     expect(f.space.palmHolding(), "One missed knuckle released a held window");
@@ -125,9 +125,9 @@ void edgesAndPanels() {
     expect(f.space.hovered()==-1 && !f.space.palmPointer(), "Old page kept hover");
     f.space.setMediaShown(true);
     f.tick();
-    f.settle(0,0);
+    for (int i=0; i<24; ++i) f.sample(Sample::spread,0,0);
     expect(f.space.palmArmed() && &f.space.active()==&f.space.board(), "Launcher not armed");
-    f.sample(Sample::point,0,799);
+    f.sample(Sample::spread,0,799);
     expect(&f.space.active()==&f.space.media() && f.space.palmPointer() && !f.space.palmArmed(),
            "Panel change blanked the cursor or carried old dwell");
     f.sample(Sample::fist,0,799);

@@ -5,6 +5,9 @@
 
 #pragma once
 
+#ifdef PTB_ORBIT
+#include "workspace/sensitivity.hpp"
+#endif
 #include <openxr/openxr.h>
 #include <array>
 #include <optional>
@@ -25,7 +28,7 @@ struct Hand {
     // Independent of the pinch ray, which may disappear when making a fist.
     struct PalmSample {
         enum Shape { point, spread, open, curling, fist, obscured, pair } shape;
-        XrPosef aim;  // -Z follows the extended index or the palm normal
+        XrPosef aim;  // -Z follows the index, paired fingers, arm or palm normal
         XrPosef grip; // Reach uses the wrist/knuckle frame, Palm uses its aim
         std::optional<XrVector3f> indexKnuckle{}; // Raw, independent of cursor filtering.
     };
@@ -47,6 +50,9 @@ struct Input {
 class OrbitScene;
 class Placement {
 public:
+#ifdef PTB_ORBIT
+    void setSensitivity(const Sensitivity& settings) { sensitivity_ = settings; }
+#endif
     void update(const Input& input, float seconds);
     void cancelGrab();
     XrPosef pose() const;
@@ -87,6 +93,8 @@ private:
 #endif
     };
 #ifdef PTB_ORBIT
+    Sensitivity sensitivity_;
+    float halfRoll_ = 0;
     const OrbitScene* orbit_ = nullptr;
     struct RoomState {
         bool outlined = false, initial = true;

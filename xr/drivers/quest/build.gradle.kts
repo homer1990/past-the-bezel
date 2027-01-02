@@ -13,7 +13,7 @@ android {
     defaultConfig {
         val revision = when {
             relay -> 16
-            orbit -> 17
+            orbit -> 18
             else -> 10
         }
         val variant = when {

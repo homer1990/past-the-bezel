@@ -79,8 +79,10 @@ void rescue(bool movie) {
     for (int i=0; i<15; ++i) f.aim(p,0,0,Sample::point);
     expect(!f.space.palmPointer() && f.space.hovered()<0, "Empty centre stole an interaction");
     for (int i=0; i<24; ++i) f.aim(p,-.47f,.4f,Sample::point,std::max(0,i-15)*.0015f);
-    expect(f.clicks==0 && !f.space.poked() && !p.paused() && f.space.palmArmed(),
-           "Hidden controls answered a tap or edge could not be grabbed");
+    expect(f.clicks==0 && !f.space.poked() && !p.paused() && !f.space.palmArmed(),
+           "Hidden controls answered a tap or a point armed a grab");
+    for (int i=0; i<20; ++i) f.aim(p,-.47f,.4f,Sample::spread);
+    expect(f.space.palmArmed(),"Open-hand reach did not arm a rescue");
     f.aim(p,-.47f,.4f,Sample::fist);
     expect(!outlined() && f.space.palmHolding() && &f.space.active()==&p &&
            std::abs(p.pose().position.z+1.13f)<.001f, "Fist did not retrieve the outlined window");

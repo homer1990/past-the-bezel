@@ -23,9 +23,13 @@ struct Skeleton {
     XrVector3f wrist{0,0,-.4f};
     std::array<XrVector3f,4> knuckles{};
     FingerTips tips{};
+    std::optional<XrVector3f> thumbBase, thumbTip, gripLittle;
+    bool thumbTracked = true;
 
     void pose(float index, float others, float travel = 0) {
         wrist.z = -.4f-travel;
+        thumbBase = XrVector3f{-.025f,0,wrist.z-.02f};
+        thumbTip = XrVector3f{.02f,0,wrist.z-.065f};
         for (int i=0; i<4; ++i) {
             const float length = i == 0 ? index : others;
             knuckles[i] = {.02f*i,0,wrist.z-.08f};
@@ -33,8 +37,17 @@ struct Skeleton {
         }
     }
 
+    void extend(float side) {
+        pose(1.9f,1.9f);
+        for (int i=0; i<4; ++i)
+            tips[i]->x = knuckles[i].x = (.02f*i-.03f)*side;
+        thumbBase = XrVector3f{-.025f*side,0,-.42f};
+        thumbTip = XrVector3f{-.043f*side,0,-.49f};
+    }
+
     auto sample(bool complete = true, bool indexTracked = true, bool middleTracked = true) {
-        return reach.update(wrist,knuckles,tips,complete,indexTracked,middleTracked);
+        return reach.update(wrist,knuckles,tips,complete,indexTracked,middleTracked,
+                            {thumbBase,thumbTip,thumbTracked},gripLittle);
     }
 };
 
@@ -86,7 +99,97 @@ void partial() {
     expect(!h.sample(false), "Point accepted without two bent fingers");
     h.pose(.8f,.8f);
     h.tips[3].reset();
+    h.knuckles[3] = {};
     expect(!h.sample(false), "Incomplete knuckles initiated a grip");
+}
+
+void extendedHand(float side) {
+    Skeleton h;
+    h.extend(side);
+    const auto spread = h.sample();
+    expect(spread && spread->shape == Sample::spread && !spread->indexKnuckle,
+           "A relaxed extended thumb did not enable a whole-hand reach");
+    expect(!h.sample(false), "Partial knuckles started a reach");
+    expect(h.sample(true,false)->shape == Sample::obscured, "Inferred index started a reach");
+    expect(h.sample(true,true,false)->shape != Sample::spread, "Inferred middle started a reach");
+    h.thumbTracked = false;
+    expect(h.sample()->shape == Sample::open, "Inferred thumb started a reach");
+    h.thumbTracked = true;
+    for (int i=0; i<4; ++i) {
+        auto lost = h;
+        lost.tips[i].reset();
+        const auto frame = lost.sample();
+        expect(!frame || frame->shape != Sample::spread, "Missing fingertip started a reach");
+    }
+
+    h.thumbTip->x = .01f*side;
+    expect(h.sample()->shape == Sample::open, "Tucked thumb started a reach");
+    h.thumbTip = XrVector3f{-.04f*side,0,-.44f};
+    expect(h.sample()->shape == Sample::open, "Curled thumb started a reach");
+    h.thumbTip.reset();
+    expect(h.sample()->shape == Sample::open, "Missing thumb started a reach");
+    h.thumbTip = XrVector3f{-.075f*side,0,-.46f};
+    expect(h.sample()->shape == Sample::spread, "Splayed thumb failed to restore a reach");
+    h.thumbBase.reset();
+    expect(h.sample()->shape == Sample::open, "Missing thumb base started a reach");
+
+    // A sideways palm with the thumb up and the shorter fingers relaxed.
+    h.extend(side);
+    for (int i=0; i<4; ++i) {
+        h.knuckles[i] = {0,.03f-.02f*i,-.48f};
+        h.tips[i] = {.01f*side,.045f-.03f*i,-.55f+.012f*i};
+    }
+    h.thumbBase = XrVector3f{0,.025f,-.42f};
+    h.thumbTip = XrVector3f{0,.085f,-.454f};
+    expect(h.sample()->shape == Sample::spread, "Sideways palm with thumb up missed a reach");
+}
+
+void threeDigitClosure(float side) {
+    Skeleton h;
+    h.extend(side);
+    expect(h.sample()->shape == Sample::spread, "Open hand failed to start reach");
+    const auto index = h.tips[0], middle = h.tips[1];
+    h.tips[0] = XrVector3f{-.028f*side,-.015f,-.46f};
+    h.tips[1] = XrVector3f{-.009f*side,-.018f,-.46f};
+    expect(h.sample()->shape != Sample::fist, "Extended thumb closed a grip");
+    h.thumbTip = XrVector3f{-.006f*side,-.025f,-.466f};
+    const auto closed = h.sample();
+    expect(closed && closed->shape == Sample::fist, "Ring and little had to curl to complete a grip");
+    auto missing = h;
+    missing.thumbTip.reset();
+    expect(missing.sample()->shape == Sample::obscured, "Missing thumb started a grip");
+    missing = h;
+    missing.tips[1].reset();
+    expect(missing.sample()->shape != Sample::fist, "Missing middle finger started a grip");
+    auto pinch = h;
+    pinch.tips[0] = index;
+    expect(pinch.sample()->shape != Sample::fist, "Middle pinch grabbed");
+    pinch = h;
+    pinch.tips[1] = middle;
+    expect(pinch.sample()->shape != Sample::fist, "Index pinch grabbed");
+    pinch.tips[2] = pinch.tips[3] = h.tips[1];
+    expect(pinch.sample()->shape != Sample::fist, "Other curled fingers substituted for middle");
+
+    // Outside fingers can fold first and briefly look like a pair.
+    auto changing = pinch;
+    changing.tips[0] = index;
+    expect(changing.sample()->shape == Sample::pair, "Pair transition setup failed");
+    h.reach = changing.reach;
+    h.tips[2].reset();
+    h.tips[3].reset();
+    expect(h.sample()->shape == Sample::fist, "Hidden ring and little tips lost the grip");
+    h.thumbTracked = false;
+    expect(h.sample(true,false,false)->shape == Sample::fist, "Inferred curl lost the grip");
+    const auto q = closed->grip.orientation;
+    h.gripLittle = h.knuckles[3];
+    h.knuckles[2] = h.knuckles[3] = {};
+    const auto partial = h.sample(false);
+    expect(partial && partial->shape == Sample::fist, "Valid little knuckle did not sustain the grip");
+    const auto r = partial->grip.orientation;
+    expect(near(q.x,r.x) && near(q.y,r.y) && near(q.z,r.z) && near(q.w,r.w),
+           "Losing the ring knuckle changed the wrist roll");
+    h.gripLittle.reset();
+    expect(!h.sample(false), "Missing roll reference invented a grip");
 }
 
 void pairedFingers(float side) {
@@ -226,6 +329,10 @@ void poke() {
 int main() {
     hysteresis();
     partial();
+    extendedHand(-1.f);
+    extendedHand(1.f);
+    threeDigitClosure(-1.f);
+    threeDigitClosure(1.f);
     pairedFingers(-1.f);
     pairedFingers(1.f);
     rejectPairs();

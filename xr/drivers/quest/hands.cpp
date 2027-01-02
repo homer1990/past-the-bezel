@@ -6,6 +6,7 @@
 #ifdef XR_USE_PLATFORM_ANDROID
 #include "hands.hpp"
 #ifdef PTB_ORBIT
+#include "workspace/arm.hpp"
 #include "workspace/palm.hpp"
 #endif
 
@@ -152,8 +153,17 @@ void Hands::read(Input& input, XrSpace local, XrTime time) {
             // Both rays of a two-finger swipe need tracked joints. Estimates
             // are still useful for the curled ring and little fingers.
             const bool middleTracked = position(proximal[1]) && position(tip[1]);
+            const ReachSample::Thumb thumb{position(XR_HAND_JOINT_THUMB_METACARPAL_EXT,true),
+                                            position(XR_HAND_JOINT_THUMB_TIP_EXT,true),
+                                            position(XR_HAND_JOINT_THUMB_TIP_EXT).has_value()};
             hand.palmSample = reach_[i].update(*wrist, knuckles, tips, complete,
-                                               position(tip[0]).has_value(), middleTracked);
+                                               position(tip[0]).has_value(), middleTracked,
+                                               thumb,position(proximal[3],true));
+            if (hand.palmSample && hand.palmSample->shape == Hand::PalmSample::spread) {
+                const auto arm = input.head ? armAim(*input.head,i,*wrist) : std::nullopt;
+                if (arm) hand.palmSample->aim = *arm;
+                else hand.palmSample->shape = Hand::PalmSample::open;
+            }
             if (complete) {
                 // A fist can assert the runtime's index pinch bit before
                 // the grip detector has even seen a target.
@@ -166,7 +176,8 @@ void Hands::read(Input& input, XrSpace local, XrTime time) {
                 }
                 constexpr auto competing = XR_HAND_TRACKING_AIM_MIDDLE_PINCHING_BIT_FB |
                     XR_HAND_TRACKING_AIM_RING_PINCHING_BIT_FB | XR_HAND_TRACKING_AIM_LITTLE_PINCHING_BIT_FB;
-                hand.buttonPinch = extended >= 2 && !(aim.status & competing);
+                const bool closing = hand.palmSample && hand.palmSample->shape == Hand::PalmSample::fist;
+                hand.buttonPinch = !closing && extended >= 2 && !(aim.status & competing);
                 if (palmTracked)
                     hand.legacyPalm = sampleLegacyPalm(palm.pose, *wrist, knuckles, tips);
                 if (palmTracked && extended == 3 && position(tip[0]) &&

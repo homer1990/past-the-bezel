@@ -19,11 +19,14 @@ struct RoomDepth;
 // Board content and app activation are supplied by the device driver.
 // x,y refer to top-left-origin pixels on the launcher's 1280 × 720 surface.
 enum class Command { drag, redraw, toggleMedia, recenter, exit, toggleFollow, togglePalm, togglePassthrough,
-                     alignCursor, alignGesture, stay };
+                     alignCursor, alignGesture, stay, openTuning, closeTuning, adjustTuning };
 enum class GrabMode { pinch, reach, palm };
 class Launcher {
 public:
     virtual Command select(int x, int y) = 0;
+#ifdef PTB_ORBIT
+    virtual Sensitivity sensitivity() const { return {}; }
+#endif
     virtual ~Launcher() = default;
 };
 
@@ -58,9 +61,22 @@ public:
     bool boardOutline() const { return board_.room_.outlined; }
     bool mediaOutline() const { return mediaShown_ && media_.room_.outlined; }
     bool confirming() const { return confirming_; }
-    AimDisplay aimDisplay() const { return confirming_ ? AimDisplay::confirmExit : alignment_.display(); }
+    bool tuning() const { return tuning_; }
+    bool modal() const { return confirming_ || tuning_; }
+    AimDisplay aimDisplay() const {
+        return tuning_ ? AimDisplay::tuning : confirming_ ? AimDisplay::confirmExit : alignment_.display();
+    }
+    void setSensitivity(const Sensitivity& settings) {
+        settings_ = settings;
+        board_.setSensitivity(settings);
+        media_.setSensitivity(settings);
+    }
     GrabMode mode() const { return mode_; }
-    bool palmArmed() const { return wipe_.armed() || (!confirming_ && palm_.armed()); }
+    bool palmArmed() const { return wipe_.armed() || (!modal() && palm_.canGrab()); }
+    bool reachReady() const {
+        return mode_ == GrabMode::reach && !modal() && palm_.canGrab() && !palm_.holding() &&
+               !palm_.uncertain() && palm_.pointer().has_value();
+    }
     bool poked() const { return flash_ > 0; }
     bool trackingGap() const { return palm_.uncertain(); }
     bool palmHolding() const { return palm_.holding(); }
@@ -80,7 +96,8 @@ private:
     PointingFilter pointing_;
     AimAlignment alignment_;
     Wipe wipe_;
-    bool wipeMedia_ = false, confirming_ = false;
+    bool wipeMedia_ = false, confirming_ = false, tuning_ = false;
+    Sensitivity settings_;
     int wipeHand_ = -1, releasedHand_ = -1;
     std::optional<XrPosef> wipePointer_;
     void clearWipe();
@@ -100,6 +117,7 @@ private:
     std::optional<XrVector3f> reference_;
 
     void clearGestures();
+    void select(Launcher& launcher, const Input& in, int x, int y);
     void command(Command action, const Input& in);
     void arrange(const XrPosef& head);
     bool recall(const Input& input);

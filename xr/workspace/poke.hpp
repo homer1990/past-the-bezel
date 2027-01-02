@@ -34,6 +34,12 @@ class Poke {
     }
     static constexpr float rad = .01745329252f;
 
+    // Scale the required stroke and its release together. Keep tracking,
+    // settling, noise and target checks independent of the preference.
+    static float motionScale(float sensitivity) {
+        return std::isfinite(sensitivity) ? 1.f/std::sqrt(std::clamp(sensitivity,.5f,2.f)) : 1.f;
+    }
+
 public:
     void cancel() { *this = {}; }
     bool preparing() const { return curl_.has_value(); }
@@ -42,7 +48,7 @@ public:
     // A straight point can be followed by a short curl and release. While
     // the finger bends its ray can sweep across an entire row. Keep the
     // settled target visible, then re-pick it before allowing a click.
-    bool holdCurl(int hand, XrPosef aim, Vec wrist, Vec knuckle, float dt) {
+    bool holdCurl(int hand, XrPosef aim, Vec wrist, Vec knuckle, float dt, float sensitivity = 1.f) {
         if (!armed_ || !start_ || hand != hand_) return false;
         const auto pose = angles(wrist,knuckle,aim.position);
         if (!pose || !(dt > 0 && dt <= .05f)) {
@@ -85,10 +91,11 @@ public:
         if (c.peak-flex > 2*rad) c.returnTime += dt;
         // A distinct flex-and-return also works with a stationary wrist.
         // Smaller movements need corroboration from the hand dipping.
-        const bool dip = c.pitch-pose->pitch >= 3*rad || c.height-wrist.y >= .004f;
-        c.returned = c.bent >= 2 && c.peak >= (dip ? 9 : 16)*rad && flex <= .35f*c.peak &&
+        const float scale = motionScale(sensitivity);
+        const bool dip = c.pitch-pose->pitch >= 3*rad*scale || c.height-wrist.y >= .004f*scale;
+        c.returned = c.bent >= 2 && c.peak >= (dip ? 9 : 16)*rad*scale && flex <= .35f*c.peak &&
                      c.time >= .065f && c.returnTime >= .025f && dot(ray,axis_) > .994f;
-        if (flex < 1.5f*rad && c.peak < 9*rad) {
+        if (flex < 1.5f*rad && c.peak < 9*rad*scale) {
             curl_.reset();
             return false;
         }
@@ -115,7 +122,7 @@ public:
 
     bool update(int hand, XrPosef aim, Vec wrist, Vec contact, float dt,
                 std::optional<Vec> localReference = {}, bool snapped = false,
-                std::optional<Vec> knuckle = {}) {
+                std::optional<Vec> knuckle = {}, float sensitivity = 1.f) {
         const auto tip = aim.position;
         const auto q = aim.orientation;
         const Vec ray = direction(q);
@@ -167,6 +174,7 @@ public:
         const float extension = reach - reach_, down = -arm.y;
         const float opening = pose ? start_->bend - pose->bend : 0;
         const float dip = pose ? start_->pitch - pose->pitch : 0;
+        const float scale = motionScale(sensitivity);
         if (pressed_) {
             // Track overshoot. Both a relaxed finger and a raised wrist are
             // needed before another tap. No repeat timer on a held pose.
@@ -176,8 +184,8 @@ public:
                 start_->bend = std::min(start_->bend,pose->bend);
                 start_->pitch = std::min(start_->pitch,pose->pitch);
             }
-            const bool relaxed = pose ? (opening < -4*rad && (dip < -2*rad || down < -.003f))
-                                      : (extension <= -.005f && down <= -.006f);
+            const bool relaxed = pose ? (opening < -4*rad*scale && (dip < -2*rad*scale || down < -.003f*scale))
+                                      : (extension <= -.005f*scale && down <= -.006f*scale);
             if (relaxed) {
                 pressed_ = false;
                 anchor();
@@ -221,8 +229,8 @@ public:
         ++steps_;
         // With a measured knuckle, even a small arc gives a useful signal.
         // The two-point fallback supports inputs that have no knuckle data.
-        const bool complete = pose ? (opening >= 7*rad && (dip >= 3.5f*rad || down >= .005f))
-                                   : (extension >= .007f && down >= .009f);
+        const bool complete = pose ? (opening >= 7*rad*scale && (dip >= 3.5f*rad*scale || down >= .005f*scale))
+                                   : (extension >= .007f*scale && down >= .009f*scale);
         if (elapsed_ > .23f || (steps_ == 1 && complete)) {
             cancel();
             return false;
