@@ -407,8 +407,16 @@ void Workspace::update(Input in, float dt, Launcher& launcher) {
         if (in.head && !hand.trackingGap && sample && sample->shape == Hand::PalmSample::point &&
             sample->indexKnuckle && active().point_ && active().point_->snapPoint &&
             !active().room_.outlined && palm_.sameLayout(board_) &&
-            poke_.holdCurl(palm_.owner(), sample->aim, sample->grip.position, *sample->indexKnuckle, dt))
-            return;
+            poke_.holdCurl(palm_.owner(), sample->aim, sample->grip.position, *sample->indexKnuckle, dt)) {
+            if (!poke_.returning()) return;
+            // A filtered ray can trail the fingertip by more than the
+            // entire height of a small button. Wait for the original hit
+            // before resuming the ordinary frontmost-surface pick.
+            const auto& prior = *active().point_;
+            const auto now = active().hit(sample->aim,mediaActive_ && in.toolbar,prior.slot,true);
+            if (!now || !now->snapPoint || now->target != prior.target ||
+                now->slot != prior.slot || now->control != prior.control) return;
+        }
         retainTap = sample && sample->shape == Hand::PalmSample::point &&
             poke_.retain(palm_.owner(), sample->aim, sample->grip.position, sample->indexKnuckle);
     }

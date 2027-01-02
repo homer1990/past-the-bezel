@@ -38,15 +38,18 @@ struct Trial : Launcher {
     ReachSample reach;
     Input input{};
     float dt, relaxed, initialPitch;
+    bool follow;
     int clicks = 0;
 
-    Command select(int, int) override {
-        if (workspace.hovered()!=1) throw std::runtime_error("Selection escaped slot 1");
+    Command select(int x, int y) override {
+        if (follow) {
+            if (x != 360 || y < 22 || y > 88) throw std::runtime_error("Selection escaped Follow");
+        } else if (workspace.hovered()!=1) throw std::runtime_error("Selection escaped slot 1");
         ++clicks;
-        return Command::redraw;
+        return follow ? Command::toggleFollow : Command::redraw;
     }
 
-    Trial(int hz, float degrees) : dt(1.f/hz), relaxed(degrees*radians) {
+    Trial(int hz, float degrees, bool button=false) : dt(1.f/hz), relaxed(degrees*radians), follow(button) {
         scene.page(0x87654321);
         workspace.setOrbit(&scene);
         input.head = XrPosef{{0,0,0,1},{}};
@@ -54,14 +57,15 @@ struct Trial : Launcher {
         const auto tip = finger(0,relaxed);
         initialPitch = std::atan2(-tip.y,-tip.z);
         stroke(Motion::poke,0,0,.2f);
-        if (workspace.hovered()!=1 || clicks) throw std::runtime_error("Expected a quiet hover on slot 1");
+        if (!workspace.palmPointer() || (!follow && workspace.hovered()!=1) || clicks)
+            throw std::runtime_error("Expected a quiet hover");
     }
 
     void frame(Motion motion, float t) {
         // Aim the relaxed index at slot 1. In a poke, the wrist stays at
         // this exact position as the palm pitches down and the index opens.
         constexpr float scale = 1.25f/1280;
-        Vec wrist{-139*scale,108*scale-.085f*std::sin(initialPitch),-.4f};
+        Vec wrist{(follow ? -280 : -139)*scale,(follow ? 305 : 108)*scale-.085f*std::sin(initialPitch),-.4f};
         float pitch = initialPitch*(1-t), curl = relaxed*(1-t), yaw = 0;
         switch (motion) {
         case Motion::dip: curl = relaxed; wrist.y -= .02f*t; break;
@@ -129,6 +133,18 @@ void run(int hz, float degrees) {
 }
 
 void preparedPokes(int hz) {
+    // The control is shorter than a sculpture. The filtered ray may
+    // still be in the gutter when the index is already straight again.
+    for (float seconds : {.08f,.14f,.25f}) {
+        Trial button(hz,0,true);
+        for (int i=1; i<=3; ++i) {
+            button.stroke(Motion::prepare,0,1,seconds);
+            button.stroke(Motion::prepare,1,0,seconds);
+            button.stroke(Motion::prepare,0,0,.065f);
+            if (button.clicks!=i || button.workspace.following()!=(i%2==1))
+                throw std::runtime_error("Follow did not toggle once for each tap");
+        }
+    }
     for (float amplitude : {.35f,.60f,1.f}) for (float rest : {0.f,.04f,.2f}) {
         Trial trial(hz,0);
         for (int i=0; i<3; ++i) {

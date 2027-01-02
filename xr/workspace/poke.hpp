@@ -37,6 +37,7 @@ class Poke {
 public:
     void cancel() { *this = {}; }
     bool preparing() const { return curl_.has_value(); }
+    bool returning() const { return curl_ && curl_->returned; }
 
     // A straight point can be followed by a short curl and release. While
     // the finger bends its ray can sweep across an entire row. Keep the
@@ -82,11 +83,8 @@ public:
         // A distinct flex-and-return also works with a stationary wrist.
         // Smaller movements need corroboration from the hand dipping.
         const bool dip = c.pitch-pose->pitch >= 3*rad || c.height-wrist.y >= .004f;
-        if (c.bent >= 2 && c.peak >= (dip ? 9 : 16)*rad && flex <= .35f*c.peak &&
-            c.time >= .065f && c.returnTime >= .025f && dot(ray,axis_) > .9986f) {
-            c.returned = true;
-            return false;
-        }
+        c.returned = c.bent >= 2 && c.peak >= (dip ? 9 : 16)*rad && flex <= .35f*c.peak &&
+                     c.time >= .065f && c.returnTime >= .025f && dot(ray,axis_) > .994f;
         if (flex < 1.5f*rad && c.peak < 9*rad) {
             curl_.reset();
             return false;
