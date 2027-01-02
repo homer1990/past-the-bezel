@@ -118,6 +118,12 @@ void run(int hz, float degrees) {
     trial.stroke(Motion::poke);
     if (trial.clicks!=2) throw std::runtime_error("Relaxed finger did not rearm the next poke");
 
+    Trial crossed(hz,degrees);
+    crossed.workspace.cancel();
+    crossed.stroke(Motion::poke,0,0,.09f);
+    crossed.stroke(Motion::poke);
+    if (crossed.clicks) throw std::runtime_error("Briefly crossed target armed during a tap");
+
     auto rejectClick = [&](Motion motion, const char* message) {
         Trial reject(hz,degrees);
         reject.stroke(motion);
@@ -168,6 +174,15 @@ void preparedPokes(int hz) {
     spike.frame(Motion::prepare,1);
     spike.stroke(Motion::prepare,0,0,.2f);
     if (spike.clicks) throw std::runtime_error("A single bad sample caused a tap");
+
+    Trial recoil(hz,0);
+    recoil.stroke(Motion::prepare);
+    recoil.stroke(Motion::prepare,1,0);
+    recoil.frame(Motion::prepare,.4f);
+    recoil.frame(Motion::prepare,.10f);
+    recoil.frame(Motion::prepare,.26f);
+    recoil.stroke(Motion::prepare,0,0,.2f);
+    if (recoil.clicks!=1) throw std::runtime_error("Two isolated tracking spikes repeated a click");
 
     Trial lost(hz,0);
     lost.stroke(Motion::prepare);

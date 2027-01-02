@@ -52,7 +52,7 @@ public:
         const auto ray = direction(aim.orientation);
         const auto shift = delta(wrist,wrist_);
         const float flex = pose->bend - start_->bend;
-        if (!curl_ && flex < 3*rad) return false;
+        if (!curl_ && flex < 2*rad) return false;
         // Bound time and sideways travel even when a vertical excursion
         // temporarily points at another icon. A fist leaves the point pose.
         const float sideways = axis_.x*ray.z - axis_.z*ray.x;
@@ -63,7 +63,10 @@ public:
         }
         if (!curl_) curl_.emplace();
         auto& c = *curl_;
+        // Require consecutive samples. Two isolated noisy frames on
+        // the trailing edge of a press must not create another click.
         if (flex >= 6*rad) ++c.bent;
+        else if (c.bent < 2) c.bent = 0;
         if (flex < 1.5f*rad && c.bent < 2) {
             curl_.reset();
             return false;
@@ -191,15 +194,18 @@ public:
             return false;
         }
         if (!armed_) {
-            if (length(finger) > .008f || length(arm) > .008f) anchor();
-            else if ((elapsed_ += dt) >= .07f) {
+            if (length(finger) > .008f || length(arm) > .008f ||
+                (pose && snapped && std::abs(opening) > 4*rad)) anchor();
+            // A briefly crossed control must not become the source of
+            // a new tap during a curl. Match the growing ring on Reach.
+            else if ((elapsed_ += dt) >= (pose && snapped ? .12f : .07f)) {
                 armed_ = true;
                 anchor();
             }
             return false;
         }
         // Follow recovery back to the relaxed pose. Never integrate offsets.
-        if (pose ? (opening < -(snapped ? 3 : 2)*rad || (dip < -3*rad && down < .002f))
+        if (pose ? (opening < -2*rad || (!snapped && dip < -3*rad && down < .002f))
                  : (extension <= -.002f || down < -.003f)) {
             anchor(); // Follow the return stroke to its relaxed pose.
             return false;
